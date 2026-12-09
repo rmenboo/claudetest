@@ -1,0 +1,9 @@
+# 図面画像・変換結果はリポジトリに入れない
+*.tif
+*.tiff
+*.png
+*.jpg
+*.jpeg
+*.pdf
+*.dxf
+__pycache__/
