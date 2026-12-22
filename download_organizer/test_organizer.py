@@ -1,7 +1,10 @@
 """organizer.py の動作確認。 実行: python -m unittest"""
 import io
+import json
+import os
 import tarfile
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -18,6 +21,11 @@ class Test(unittest.TestCase):
         self.d.mkdir()
         # 自分の settings.json に影響されず、書き換えもしないようにする
         p = mock.patch.object(org, "SETTINGS_FILE", Path(tmp.name) / "settings.json")
+        p.start()
+        self.addCleanup(p.stop)
+        # PDFの中の文字は、テストごとに self.pdf_text で与える(既定は文字なし)
+        self.pdf_text = {}
+        p = mock.patch.object(org, "read_pdf", lambda path: self.pdf_text.get(path.name, [""]))
         p.start()
         self.addCleanup(p.stop)
 
@@ -42,7 +50,7 @@ class Test(unittest.TestCase):
     def test_category(self):
         self.put("a.PDF", "b.xlsx", "c.dwg", "d.shp", "拡張子なし", "e.xyz")
         self.assertEqual([i.category for i in self.plan().values()],
-                         ["PDF", "Excel・CSV", "CAD", "GIS・測量", "その他", "その他"])
+                         ["PDF/要確認", "Excel・CSV", "CAD", "GIS・測量", "その他", "その他"])
 
     def test_skip(self):
         self.put("a.crdownload", "~$b.docx", ".x", "desktop.ini", "既存/c.pdf")
@@ -78,17 +86,20 @@ class Test(unittest.TestCase):
         self.assertIn("パスワード付き", it.note)
 
     def test_same_name_not_overwritten(self):
-        self.put("PDF/a.pdf", "a.pdf", "GIS・測量/k.shp", "k.shp", "k.dbf", "k.shp.xml")
+        self.put("CAD/a.dwg", "a.dwg", "GIS・測量/k.shp", "k.shp", "k.dbf", "k.shp.xml")
         org.run_plan(self.d, org.make_plan(self.d))
         self.assertEqual(set(self.files()), {
-            "PDF/a.pdf", "PDF/a (2).pdf", "GIS・測量/k.shp",
+            "CAD/a.dwg", "CAD/a (2).dwg", "GIS・測量/k.shp",
             "GIS・測量/k (2).shp", "GIS・測量/k (2).dbf", "GIS・測量/k (2).shp.xml"})
-        self.assertEqual(self.files()["PDF/a.pdf"], b"PDF/a.pdf")
+        self.assertEqual(self.files()["CAD/a.dwg"], b"CAD/a.dwg")
 
     def test_settings(self):
         """設定の変更が、通常のファイルと圧縮ファイルの両方に効くこと"""
-        org.save_settings(org.parse_settings([("図面", ".DWG、ｓｆｃ"), ("書類", "pdf, *.docx"), ("", "")]))
-        self.assertEqual(org.load_settings(), {"図面": ["dwg", "sfc"], "書類": ["pdf", "docx"]})
+        st = org.default_settings()
+        st.folders = org.parse_folders([("図面", ".DWG、ｓｆｃ"), ("書類", "pdf, *.docx"), ("", "")])
+        org.save_settings(st)
+        self.assertEqual(org.load_settings(), st)
+        self.assertEqual(st.folders, {"図面": ["dwg", "sfc"], "書類": ["pdf", "docx"]})
         self.put("a.dwg", "b.docx", "c.xlsx")
         self.put_zip("z.zip", "x.sfc")
         self.assertEqual([i.category for i in self.plan().values()],
@@ -96,13 +107,98 @@ class Test(unittest.TestCase):
 
     def test_settings_errors(self):
         for rows in ([("A", "pdf"), ("B", "PDF")], [("A", "zip")], [("A/B", "pdf")],
-                     [("", "pdf")], [("a", "x"), ("A", "y")], [("A", "tmp")], [("CON", "x")]):
+                     [("", "pdf")], [("a", "x"), ("A", "y")], [("A", "tmp")], [("CON", "x")],
+                     [(org.TRASH, "x")]):
             with self.subTest(rows), self.assertRaises(ValueError):
-                org.parse_settings(rows)
-        for text in ("{壊れ", "[]", '{"A": 1}'):
+                org.parse_folders(rows)
+        for text in ("{壊れ", "[]", '{"A": 1}',
+                     '{"folders": {}, "installer_days": -1}'):
             org.SETTINGS_FILE.write_text(text, encoding="utf-8")
             with self.subTest(text), self.assertRaises(ValueError):
                 org.make_plan(self.d)
+
+    def test_old_settings_file(self):
+        """前の版で保存した settings.json も読めること"""
+        org.SETTINGS_FILE.write_text(json.dumps({"図面": ["dwg"]}), encoding="utf-8")
+        st = org.load_settings()
+        self.assertEqual((st.folders, st.installer_days), ({"図面": ["dwg"]}, 90))
+        self.assertIn("基準類", st.pdf_words)
+
+    def write(self, name, text, days_old=0):
+        p = self.d / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        t = time.time() - days_old * 86400 - 60
+        os.utime(p, (t, t))
+
+    def trash(self):
+        return {i.src.relative_to(self.d).as_posix(): i.category
+                for i in org.make_plan(self.d) if i.category.startswith(org.TRASH)}
+
+    def test_duplicates(self):
+        self.write("a (1).docx", "same", 5)     # 古くても「(1)」付きの方を候補にする
+        self.write("a.docx", "same")
+        self.write("別名.docx", "same", 9)      # 名前が違っても見つける(一番古いので残す)
+        self.write("b.docx", "diff")            # 大きさは同じだが中身が違う
+        self.write("Excel・CSV/x.xlsx", "filed")
+        self.write("y.xlsx", "filed", 99)       # 整理済みのものと同じ
+        self.write("自分のフォルダ/z.txt", "mine")
+        self.write("z.txt", "mine")             # 分類フォルダ以外とは比べない
+        self.write("e1.txt", ""); self.write("e2.txt", "")      # 空のファイルは対象外
+        self.assertEqual(self.trash(), {k: org.DUPLICATE for k in
+                                        ("a (1).docx", "a.docx", "y.xlsx")})
+        org.run_plan(self.d, org.make_plan(self.d))
+        self.assertTrue((self.d / "Excel・CSV/x.xlsx").exists())
+
+    def test_shapefile_parts_are_not_duplicates(self):
+        for n in ("a.shp", "b.shp"):
+            self.write(n, n)
+        for n in ("a.prj", "b.prj"):            # 座標系が同じならprjは同じ中身になる
+            self.write(n, "JGD2011")
+        self.assertEqual(self.trash(), {})
+
+    def test_old_installers(self):
+        self.write("soft-1.9.0-x64.exe", "1")
+        self.write("soft-1.10-x64.exe", "2")    # 1.10 は 1.9 より新しい
+        self.write("soft-1.2-x86.exe", "3")     # 32bit版は別物として扱う
+        self.write("tool.msi", "4", 91)
+        self.write("new.msi", "5", 89)
+        self.write("old.docx", "6", 999)        # インストーラ以外に期限はない
+        self.assertEqual(set(self.trash()), {"soft-1.9.0-x64.exe", "tool.msi"})
+
+    def test_filed_installers_are_rechecked(self):
+        self.write("プログラム/s-1.0.exe", "1")
+        self.write("プログラム/t.msi", "2", 200)
+        self.write("プログラム/保存/u.msi", "3", 200)   # サブフォルダに入れたものは残す
+        self.write("t.msi", "4", 200)                   # 整理済みのものと同名
+        self.write("s-2.0.exe", "5")
+        before = self.files()
+        self.assertEqual(set(self.trash()), {"プログラム/s-1.0.exe", "プログラム/t.msi", "t.msi"})
+        self.assertEqual(org.run_plan(self.d, org.make_plan(self.d)), (4, []))
+        self.assertEqual(len(self.files()), len(before))
+        self.assertEqual(org.undo_last(self.d), (4, []))
+        self.assertEqual(self.files(), before)
+
+    def test_installer_days_zero(self):
+        st = org.default_settings()
+        st.installer_days = 0
+        org.save_settings(st)
+        self.write("t.msi", "x", 999)
+        self.assertEqual(self.trash(), {})
+
+    def test_pdf(self):
+        self.pdf_text = {
+            "scan001.pdf": ["土地改良事業計画 設 計 基 準\n農林水産省", "本基準書は"],
+            "k.pdf": ["総合カタログ\n製品の特長"],
+            "r.pdf": ["技術資料", "試験結果"],
+            "both.pdf": ["製品カタログ 技術資料 試験結果"],     # 差が小さい
+            "none.pdf": ["あいうえお"],
+        }
+        self.put(*self.pdf_text, "○○設計指針.pdf")              # 最後は名前だけで判断
+        got = {k: v.category for k, v in self.plan().items()}
+        self.assertEqual(got, {
+            "scan001.pdf": "PDF/基準類", "k.pdf": "PDF/カタログ", "r.pdf": "PDF/技術資料",
+            "both.pdf": "PDF/要確認", "none.pdf": "PDF/要確認", "○○設計指針.pdf": "PDF/基準類"})
 
     def test_run_and_undo(self):
         self.put("a.pdf", "b.docx")
@@ -118,7 +214,7 @@ class Test(unittest.TestCase):
         self.put("a.pdf", "b.pdf")
         items = org.make_plan(self.d)
         (self.d / "a.pdf").unlink()
-        self.put("PDF/b.pdf")                                # 案の作成後に同名が現れた
+        self.put("PDF/要確認/b.pdf")                                # 案の作成後に同名が現れた
         n, errors = org.run_plan(self.d, items)
         self.assertEqual((n, len(errors)), (0, 2))
         self.assertTrue((self.d / "b.pdf").exists())
