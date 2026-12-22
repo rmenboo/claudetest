@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import organizer as org
 
@@ -13,7 +14,12 @@ class Test(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.d = Path(tmp.name)
+        self.d = Path(tmp.name) / "dl"
+        self.d.mkdir()
+        # 自分の settings.json に影響されず、書き換えもしないようにする
+        p = mock.patch.object(org, "SETTINGS_FILE", Path(tmp.name) / "settings.json")
+        p.start()
+        self.addCleanup(p.stop)
 
     def put(self, *names):
         for n in names:
@@ -36,7 +42,7 @@ class Test(unittest.TestCase):
     def test_category(self):
         self.put("a.PDF", "b.xlsx", "c.dwg", "d.shp", "拡張子なし", "e.xyz")
         self.assertEqual([i.category for i in self.plan().values()],
-                         ["PDF", "Excel・CSV", "CAD・図面", "GIS・測量", "その他", "その他"])
+                         ["PDF", "Excel・CSV", "CAD", "GIS・測量", "その他", "その他"])
 
     def test_skip(self):
         self.put("a.crdownload", "~$b.docx", ".x", "desktop.ini", "既存/c.pdf")
@@ -45,16 +51,19 @@ class Test(unittest.TestCase):
     def test_archive(self):
         self.put_zip("pdf.zip", "a.pdf", "b.pdf", "c.pdf", "d.txt", "__MACOSX/z", ".DS_Store")
         self.put_zip("mix.zip", "a.pdf", "b.xlsx")
+        self.put_zip("cad.zip", "図/a.dwg", "図/b.JWW")
+        self.put_zip("nest.zip", "a.zip")
         self.put_zip("exe.zip", "setup.exe")
         self.put_zip("empty.zip")
         self.put("broken.zip", "old.lzh")
         with tarfile.open(self.d / "t.tar.gz", "w:gz") as t:
             t.addfile(tarfile.TarInfo("x.csv"), io.BytesIO())
         p = self.plan()
-        got = {k: v.category.split("/")[1] for k, v in p.items()}
-        self.assertEqual(got, {"pdf.zip": "PDF", "mix.zip": "混在", "exe.zip": "プログラム",
-                               "empty.zip": "中身未確認", "broken.zip": "中身未確認",
-                               "old.lzh": "中身未確認", "t.tar.gz": "Excel・CSV"})
+        got = {k: v.category for k, v in p.items()}
+        self.assertEqual(got, {"pdf.zip": "PDF", "mix.zip": org.MIXED, "cad.zip": "CAD",
+                               "nest.zip": org.UNKNOWN, "exe.zip": "プログラム",
+                               "empty.zip": org.UNKNOWN, "broken.zip": org.UNKNOWN,
+                               "old.lzh": org.UNKNOWN, "t.tar.gz": "Excel・CSV"})
         self.assertIn("実行ファイルあり", p["exe.zip"].note)
 
     def test_zip_japanese_and_password(self):
@@ -75,6 +84,25 @@ class Test(unittest.TestCase):
             "PDF/a.pdf", "PDF/a (2).pdf", "GIS・測量/k.shp",
             "GIS・測量/k (2).shp", "GIS・測量/k (2).dbf", "GIS・測量/k (2).shp.xml"})
         self.assertEqual(self.files()["PDF/a.pdf"], b"PDF/a.pdf")
+
+    def test_settings(self):
+        """設定の変更が、通常のファイルと圧縮ファイルの両方に効くこと"""
+        org.save_settings(org.parse_settings([("図面", ".DWG、ｓｆｃ"), ("書類", "pdf, *.docx"), ("", "")]))
+        self.assertEqual(org.load_settings(), {"図面": ["dwg", "sfc"], "書類": ["pdf", "docx"]})
+        self.put("a.dwg", "b.docx", "c.xlsx")
+        self.put_zip("z.zip", "x.sfc")
+        self.assertEqual([i.category for i in self.plan().values()],
+                         ["図面", "書類", "その他", "図面"])
+
+    def test_settings_errors(self):
+        for rows in ([("A", "pdf"), ("B", "PDF")], [("A", "zip")], [("A/B", "pdf")],
+                     [("", "pdf")], [("a", "x"), ("A", "y")], [("A", "tmp")], [("CON", "x")]):
+            with self.subTest(rows), self.assertRaises(ValueError):
+                org.parse_settings(rows)
+        for text in ("{壊れ", "[]", '{"A": 1}'):
+            org.SETTINGS_FILE.write_text(text, encoding="utf-8")
+            with self.subTest(text), self.assertRaises(ValueError):
+                org.make_plan(self.d)
 
     def test_run_and_undo(self):
         self.put("a.pdf", "b.docx")

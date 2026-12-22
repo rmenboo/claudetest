@@ -9,6 +9,103 @@ from tkinter import filedialog, messagebox, ttk
 import organizer  # 処理部分(同じフォルダに置く)
 
 
+class SettingsWindow:
+    """拡張子とフォルダの対応を編集する画面"""
+
+    def __init__(self, parent, on_saved):
+        self.on_saved = on_saved
+        self.rows = []      # (行の枠, フォルダ名の入力欄, 拡張子の入力欄)
+        self.win = win = tk.Toplevel(parent)
+        win.title("分類の設定")
+        win.geometry(f"820x520+{parent.winfo_rootx() + 60}+{parent.winfo_rooty() + 40}")
+        win.transient(parent)
+
+        ttk.Label(win, padding=10, text=(
+            "拡張子は空白かカンマで区切って入力します(例: pdf docx)。\n"
+            "zipなどの圧縮ファイルは、中身の拡張子をこの表に当てはめて分類します。\n"
+            f"表にない拡張子は「{organizer.OTHER}」フォルダに入ります。")).pack(anchor="w")
+
+        # 下のボタンを先に配置し、ウィンドウを縮めても隠れないようにする
+        buttons = ttk.Frame(win, padding=10)
+        buttons.pack(side="bottom", fill="x")
+        ttk.Button(buttons, text="行を追加", command=self.add_new).pack(side="left")
+        ttk.Button(buttons, text="初期設定に戻す", command=self.reset).pack(side="left", padx=5)
+        ttk.Button(buttons, text="キャンセル", command=win.destroy).pack(side="right")
+        ttk.Button(buttons, text="保存", command=self.save).pack(side="right", padx=5)
+
+        # Tkinterの枠は単独ではスクロールできないので、Canvasの上に載せる
+        self.canvas = tk.Canvas(win, highlightthickness=0)
+        bar = ttk.Scrollbar(win, command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.canvas.pack(fill="both", expand=True, padx=(10, 0))
+        self.body = ttk.Frame(self.canvas)
+        body_id = self.canvas.create_window(0, 0, anchor="nw", window=self.body)
+        self.body.bind("<Configure>", lambda e: self.canvas.configure(
+            scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(
+            body_id, width=e.width))
+        head = ttk.Frame(self.body)
+        head.pack(fill="x")
+        ttk.Label(head, text="フォルダ名", width=22).pack(side="left")
+        ttk.Label(head, text="拡張子").pack(side="left")
+
+        try:
+            self.fill(organizer.load_settings())
+        except ValueError as e:
+            messagebox.showerror("設定のエラー", f"{e}\n初期設定を表示します。", parent=win)
+            self.fill(self.defaults())
+        win.grab_set()      # 設定中は元の画面を操作できないようにする
+
+    @staticmethod
+    def defaults():
+        return organizer.parse_settings(organizer.DEFAULT_CATEGORIES.items())
+
+    def fill(self, settings):
+        for frame, *_ in self.rows:
+            frame.destroy()
+        self.rows = []
+        for folder, exts in settings.items():
+            self.add_row(folder, " ".join(exts))
+
+    def add_row(self, folder="", exts=""):
+        frame = ttk.Frame(self.body)
+        frame.pack(fill="x", pady=2)
+        name, ext = ttk.Entry(frame, width=20), ttk.Entry(frame)
+        name.insert(0, folder)
+        ext.insert(0, exts)
+        name.pack(side="left", padx=(0, 5))
+        row = (frame, name, ext)
+        ttk.Button(frame, text="削除", width=5,
+                   command=lambda: self.delete_row(row)).pack(side="right", padx=5)
+        ext.pack(side="left", fill="x", expand=True)
+        self.rows.append(row)
+        return name
+
+    def add_new(self):
+        name = self.add_row()
+        self.win.update_idletasks()
+        self.canvas.yview_moveto(1)     # 追加した行が見える位置まで動かす
+        name.focus_set()
+
+    def delete_row(self, row):
+        self.rows.remove(row)
+        row[0].destroy()
+
+    def reset(self):
+        self.fill(self.defaults())      # 「保存」を押すまでは確定しない
+
+    def save(self):
+        try:
+            organizer.save_settings(organizer.parse_settings(
+                (name.get(), ext.get()) for _, name, ext in self.rows))
+        except (ValueError, OSError) as e:
+            messagebox.showerror("保存できません", str(e), parent=self.win)
+            return
+        self.win.destroy()
+        self.on_saved()
+
+
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -46,6 +143,8 @@ class App:
         self.run_btn.pack(fill="x", pady=5)
         self.undo_btn = ttk.Button(g2, text="直前の整理を元に戻す", command=self.undo)
         self.undo_btn.pack(fill="x")
+        ttk.Button(g2, text="分類の設定(拡張子とフォルダ)...",
+                   command=self.open_settings).pack(fill="x", pady=(15, 0))
 
         g3 = ttk.LabelFrame(pane, text="圧縮ファイルの中身(選択した行)", padding=10)
         g3.pack(fill="both", expand=True)
@@ -97,6 +196,10 @@ class App:
             self.set_contents("")
 
     # ----- ボタンの処理 -----
+    def open_settings(self):
+        # 保存したら古い整理案を消す(古い分類のまま移動しないため)
+        SettingsWindow(self.root, on_saved=self.clear)
+
     def choose(self):
         d = filedialog.askdirectory(initialdir=self.folder_var.get())
         if d:
@@ -109,6 +212,9 @@ class App:
             return
         try:
             self.items = organizer.make_plan(self.folder())
+        except ValueError as e:     # 設定ファイルの誤り
+            messagebox.showerror("設定のエラー", str(e))
+            return
         except OSError as e:
             messagebox.showerror("エラー", f"フォルダを読めません。\n{e}")
             return

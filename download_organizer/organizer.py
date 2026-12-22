@@ -8,21 +8,24 @@
 import argparse
 import json
 import os
+import re
 import sys
 import tarfile
+import unicodedata
 import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-# ===== 設定(分け方を変えたいときはここを編集) =====
-CATEGORIES = {
+# ===== 分け方の初期設定 =====
+# 画面の「分類の設定」で変更した内容は settings.json に保存され、そちらが優先される。
+DEFAULT_CATEGORIES = {        # "フォルダ名": "拡張子を空白区切り"
     "PDF": "pdf",
     "Word・文書": "doc docx docm dotx rtf odt txt md jtd jtdc xdw xbd",
     "Excel・CSV": "xls xlsx xlsm xlsb xltx xltm ods csv tsv",
     "PowerPoint": "ppt pptx pptm ppsx potx odp",
-    "CAD・図面": "dwg dxf dwf dwt jww jwc sfc sfz p21 p2z bfo",
+    "CAD": "dwg dxf dwf dwt jww jwc sfc sfz p21 p2z bfo",
     "GIS・測量": "shp shx dbf prj cpg sbn sbx qpj shp.xml geojson gpkg kml kmz "
                  "gml tif tiff tfw las laz sim simz",
     "画像": "jpg jpeg png gif bmp webp heic svg ico",
@@ -32,8 +35,8 @@ CATEGORIES = {
 }
 OTHER = "その他"
 ARCHIVE = "圧縮ファイル"
-MIXED = "混在"               # 圧縮ファイルの中身が複数種類のとき
-UNKNOWN = "中身未確認"       # 圧縮ファイルの中身を読めなかったとき
+MIXED = f"{ARCHIVE}/混在"          # 中身が複数種類の圧縮ファイルの行き先
+UNKNOWN = f"{ARCHIVE}/中身未確認"  # 中身を確認できない圧縮ファイルの行き先
 MAJORITY = 0.7               # 中身の7割以上が同じ種類なら、その種類とみなす
 
 ARCHIVE_EXTS = {"zip", "7z", "rar", "lzh", "cab", "gz", "bz2", "xz",
@@ -47,7 +50,7 @@ DOUBLE_EXTS = ("tar.gz", "tar.bz2", "tar.xz", "shp.xml")
 
 LOG_DIR = "_整理履歴"
 
-EXT_TO_CATEGORY = {ext: cat for cat, exts in CATEGORIES.items() for ext in exts.split()}
+SETTINGS_FILE = Path(__file__).with_name("settings.json")
 
 
 @dataclass
@@ -55,7 +58,7 @@ class Item:
     """ファイル1つ分の整理案"""
     src: Path                 # 今の場所
     dst: Path                 # 移動先
-    category: str             # 分類(例: "PDF"、"圧縮ファイル/PDF")
+    category: str             # 分類=フォルダ名(例: "PDF")
     note: str = ""            # 圧縮ファイルの中身の要約や注意
     contents: list[str] = field(default_factory=list)  # 圧縮ファイルの中身の一覧
 
@@ -69,12 +72,71 @@ def split_name(name: str) -> tuple[str, str]:
     return p.stem, p.suffix[1:].lower()
 
 
-def category_of(name: str) -> str:
-    """拡張子から種類を決める。"""
+# ===== 分類の設定 =====
+def parse_settings(rows) -> dict[str, list[str]]:
+    """(フォルダ名, 拡張子の文字列)の並びを確認し、{フォルダ名: [拡張子]}にする。
+
+    拡張子は「pdf」「.PDF」「pdf, docx」など、どの書き方でも受け付ける。
+    間違いがあれば、内容を説明する ValueError を出す。
+    """
+    result: dict[str, list[str]] = {}
+    owner: dict[str, str] = {}      # 拡張子 → 登録済みのフォルダ名(重複の確認用)
+    folders: set[str] = set()
+    for folder, text in rows:
+        folder = folder.strip()
+        if not folder and not text.strip():
+            continue                # 空の行は無視
+        if not folder:
+            raise ValueError(f"フォルダ名が空です(拡張子: {text})")
+        if (re.search(r'[\\/:*?"<>|\x00-\x1f]', folder) or folder.endswith(".")
+                or folder.startswith(".") or folder == LOG_DIR
+                or re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", folder)):
+            raise ValueError(f"フォルダ名に使えません: {folder}")
+        if folder.lower() in folders:
+            raise ValueError(f"フォルダ名が重複しています: {folder}")
+        folders.add(folder.lower())
+        result[folder] = []
+        # 全角の英数字・記号は半角にそろえてから、空白や読点で区切る
+        for ext in re.split(r"[\s,、;]+", unicodedata.normalize("NFKC", text).lower()):
+            ext = ext.lstrip("*").lstrip(".")
+            if not ext or owner.get(ext) == folder:
+                continue
+            if ext in ARCHIVE_EXTS:
+                raise ValueError(f"{ext} は圧縮ファイルなので、中身で自動的に分類します。"
+                                 f"「{folder}」から外してください")
+            if ext in SKIP_EXTS:
+                raise ValueError(f"{ext} はダウンロード途中のファイルなので、登録できません")
+            if "." in ext and ext not in DOUBLE_EXTS:
+                raise ValueError(f"拡張子に「.」は使えません: {ext}")
+            if ext in owner:
+                raise ValueError(f"{ext} が「{owner[ext]}」と「{folder}」の両方にあります")
+            owner[ext] = folder
+            result[folder].append(ext)
+    return result
+
+
+def load_settings() -> dict[str, list[str]]:
+    """settings.jsonを読む。なければ初期設定を返す。"""
+    if not SETTINGS_FILE.exists():
+        return parse_settings(DEFAULT_CATEGORIES.items())
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8-sig"))
+        return parse_settings((k, " ".join(v)) for k, v in data.items())
+    except (ValueError, AttributeError, TypeError) as e:
+        raise ValueError(f"{SETTINGS_FILE.name} の内容に誤りがあります。{e}") from None
+
+
+def save_settings(settings: dict[str, list[str]]) -> None:
+    SETTINGS_FILE.write_text(json.dumps(settings, ensure_ascii=False, indent=2),
+                             encoding="utf-8")
+
+
+def category_of(name: str, ext_map: dict[str, str]) -> str:
+    """拡張子から行き先のフォルダ名を決める。"""
     ext = split_name(name)[1]
     if ext in ARCHIVE_EXTS:
         return ARCHIVE
-    return EXT_TO_CATEGORY.get(ext, OTHER)
+    return ext_map.get(ext, OTHER)
 
 
 # ===== 圧縮ファイルの中身の確認(展開はせず、一覧だけを読む) =====
@@ -117,8 +179,8 @@ def zip_name(info: zipfile.ZipInfo) -> str:
         return info.filename
 
 
-def classify_archive(path: Path) -> tuple[str, str, list[str]]:
-    """圧縮ファイルの(中身の種類, 要約, 中身の一覧)を返す。"""
+def classify_archive(path: Path, ext_map: dict[str, str]) -> tuple[str, str, list[str]]:
+    """圧縮ファイルの(行き先のフォルダ, 中身の要約, 中身の一覧)を返す。"""
     try:
         names, locked = list_archive(path)
     except Exception as e:   # 壊れ方は様々なので、まとめて「未確認」として扱う
@@ -132,16 +194,21 @@ def classify_archive(path: Path) -> tuple[str, str, list[str]]:
         # 7z/rarはファイル名ごと暗号化されていることがある
         return UNKNOWN, "パスワード付きで一覧を読めない" if locked else "中身が空", []
 
-    counts = Counter(category_of(n) for n in names)
+    counts = Counter(category_of(n, ext_map) for n in names)
     top, n_top = counts.most_common(1)[0]
-    kind = top if n_top / len(names) >= MAJORITY else MIXED
+    if n_top / len(names) < MAJORITY:
+        dest = MIXED
+    elif top == ARCHIVE:            # 圧縮ファイルの中がまた圧縮ファイル(その中までは見ない)
+        dest = UNKNOWN
+    else:
+        dest = top
 
     note = "、".join(f"{c} {n}件" for c, n in counts.most_common())
     if locked:
         note += " / パスワード付き"
     if any(split_name(n)[1] in RUNNABLE_EXTS for n in names):
         note += " / 実行ファイルあり"
-    return kind, note, names
+    return dest, note, names
 
 
 # ===== 整理案の作成 =====
@@ -155,14 +222,14 @@ def should_skip(p: Path) -> bool:
 
 def make_plan(folder: Path) -> list[Item]:
     """整理案を作る。この時点ではファイルを一切動かさない。"""
+    ext_map = {ext: cat for cat, exts in load_settings().items() for ext in exts}
     items = []
     for p in sorted(folder.iterdir()):      # 直下のみ。既存のサブフォルダには触らない
         if should_skip(p):
             continue
-        cat, note, contents = category_of(p.name), "", []
+        cat, note, contents = category_of(p.name, ext_map), "", []
         if cat == ARCHIVE:
-            kind, note, contents = classify_archive(p)
-            cat = f"{ARCHIVE}/{kind}"
+            cat, note, contents = classify_archive(p, ext_map)
         items.append(Item(p, folder / cat / p.name, cat, note, contents))
     avoid_overwrite(items)
     return items
@@ -292,7 +359,11 @@ def main() -> int:
         n, errors = undo_last(a.folder)
         print(f"{n}件を元に戻しました")
     else:
-        items = make_plan(a.folder)
+        try:
+            items = make_plan(a.folder)
+        except ValueError as e:     # 設定ファイルの誤り
+            print(e)
+            return 1
         for it in items:
             note = f"  [{it.note}]" if it.note else ""
             print(f"{it.src.name} → {it.dst.relative_to(a.folder).as_posix()}{note}")
