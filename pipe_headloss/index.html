@@ -272,6 +272,7 @@ table.reftbl { width: 100%; border-collapse: separate; border-spacing: 0; font-v
         <li>計算するのは直管部の<b>摩擦損失水頭だけ</b>です。曲がり・分岐・弁・流入出などの局部損失は含みません。</li>
         <li>口径・管種・流量が途中で変わる路線は、区間ごとに計算して合計してください。</li>
         <li>管種か呼び径を変えると、流速係数 C は表-7.2.2 の標準値に戻ります。C は手入力で変更できます。</li>
+        <li>水道用液状エポキシ塗装管（鋼）で、表に記載のない口径（φ700 を超え φ800 未満など）は、安全側として下の口径区分の C を採用します。</li>
         <li>各段階で四捨五入した値を次の計算に使います（V と h<sub>f</sub> は小数第3位、I は有効数字5桁）。</li>
       </ul>
     </div>
@@ -333,7 +334,7 @@ const PIPES = [
 // エポキシ塗装管の口径区分 [下限, 上限, C, 表示]
 const EPOXY = [[800, Infinity, 130, "φ800mm 以上"], [600, 700, 120, "φ700～600mm"], [350, 500, 110, "φ500～350mm"], [0, 300, 100, "φ300mm 以下"]];
 
-// 管種と呼び径から C の標準値を返す。区分のすき間（φ750 など）は、損失が大きく出る小口径側の C とする
+// 管種と呼び径から C の標準値を返す。表に記載のない区分の間（φ750 など）は、安全側（損失が大きく出る側）として下の口径区分の C を採用する
 function stdC(id, DN) {
   const p = PIPES.find(x => x.id === id);
   if (p.epoxy) {
@@ -382,13 +383,15 @@ function lineHTML([m, cls]) {
 function printHTML(v, r) {
   const p = PIPES.find(x => x.id === v.pipe), s = stdC(v.pipe, v.DN);
   const Q = fmtIn(v.Q, 4), L = fmtIn(v.L, 2), D = fmtIn(r.D, 3), C = fmtIn(v.C, 0), I = fmtSig(r.I, 5);
-  const src = v.C === s.C ? `表-7.2.2 の標準値${p.note ? "・" + p.note : ""}` : `設計者設定値。表-7.2.2 の標準値は ${s.C}`;
+  const std = s.gap ? `表-7.2.2 ${s.why.replace("mm", "")} の値` : "表-7.2.2 の標準値";
+  const src = v.C === s.C ? `${std}${p.note ? "・" + p.note : ""}` : `設計者設定値。${std}は ${s.C}`;
   const secs = [
     ["設計条件", [
       [`流量 Q = ${Q} m³/s`, ""], [`管路長 L = ${L} m`, ""],
       [`管種：${p.name}　呼び径 ${fmtIn(v.DN, 0)} mm`, ""],
       [`管内径 D = ${fmtIn(v.D, 0)} mm = ${D} m`, ""],
-      [`流速係数 C = ${C}（${src}）`, ""]]],
+      [`流速係数 C = ${C}（${src}）`, ""],
+      ...(s.gap && v.C === s.C ? [["呼び径が表の口径区分の間にあるため、安全側として下の区分の値を採用した。", ""]] : [])]],
     ["計算式（ヘーゼン・ウィリアムス公式）", [
       ["V = Q/(π·D^{2}/4)", ""],
       ["I = h_{f}/L = 10.67·C^{-1.85}·D^{-4.87}·Q^{1.85}　……式(7.2.3d)", ""],
@@ -441,7 +444,7 @@ function updateCNote() {
   t.push(`標準値 ${s.C}（表-7.2.2${p.note ? " " + p.note : ""}${s.why ? "、" + s.why : ""}）`);
   if (p.min || p.max) t.push(`表の範囲 ${p.min || "－"}～${p.max}`);
   let warn = false;
-  if (s.gap) { warn = true; t.push(`呼び径 ${DN} mm は表の口径区分にないため、小口径側の値としています`); }
+  if (s.gap) t.push(`呼び径 ${DN} mm は表に記載がないため、安全側として下の口径区分の値を採用しています`);
   if (p.id === "epoxy150") { warn = true; t.push(DN >= 800 ? "呼び径800mm以上の暫定標準値です" : "呼び径800mm未満は、現場溶接部の内面塗装を十分な管理の下で行う場合に限ります"); }
   if ((p.min && C < p.min) || (p.max && C > p.max)) { warn = true; t.push(`入力した C＝${C} は表の範囲外です`); }
   else if (C !== s.C && Number.isFinite(C)) t.push("標準値から変更されています");
