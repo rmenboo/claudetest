@@ -351,7 +351,7 @@ const rndSig = (x, n) => Number(x.toPrecision(n));
 // Q: 流量(m3/s), Dmm: 管内径(mm), L: 管路長(m), C: 流速係数
 function core(Q, Dmm, L, C) {
   const D = Dmm / 1000;
-  const V = rnd(4 * Q / (Math.PI * D * D), 3);
+  const V = rnd(Q / (Math.PI * D ** 2 / 4), 3);
   const I = rndSig(10.67 * C ** -1.85 * D ** -4.87 * Q ** 1.85, 5);   // 式(7.2.3d)
   const hf = rnd(I * L, 3);
   return { D, V, I, hf };
@@ -390,12 +390,12 @@ function printHTML(v, r) {
       [`管内径 D = ${fmtIn(v.D, 0)} mm = ${D} m`, ""],
       [`流速係数 C = ${C}（${src}）`, ""]]],
     ["計算式（ヘーゼン・ウィリアムス公式）", [
-      ["V = 4·Q/(π·D^{2})", ""],
+      ["V = Q/(π·D^{2}/4)", ""],
       ["I = h_{f}/L = 10.67·C^{-1.85}·D^{-4.87}·Q^{1.85}　……式(7.2.3d)", ""],
       ["h_{f} = I·L", ""],
       ["V：平均流速 (m/s)", "leg lead"], ["I：動水勾配", "leg"], ["h_{f}：摩擦損失水頭 (m)", "leg"],
       ["Q：流量 (m³/s)", "leg"], ["C：流速係数", "leg"], ["D：管内径 (m)", "leg"], ["L：管路長 (m)", "leg"]]],
-    ["平均流速 V", [["V｜= 4·Q/(π·D^{2})", "eqrow"], [`｜= 4×${Q}/(π×${D}^{2}) = **${r.V.toFixed(3)} m/s**`, "eqrow"]]],
+    ["平均流速 V", [["V｜= Q/(π·D^{2}/4)", "eqrow"], [`｜= ${Q}/(π×${D}^{2}/4) = **${r.V.toFixed(3)} m/s**`, "eqrow"]]],
     ["動水勾配 I", [["I｜= 10.67·C^{-1.85}·D^{-4.87}·Q^{1.85}", "eqrow"],
       [`｜= 10.67×${C}^{-1.85}×${D}^{-4.87}×${Q}^{1.85}`, "eqrow"], [`｜= **${I}**（${fmtSig(r.I * 1000, 5)} ‰）`, "eqrow"]]],
     ["摩擦損失水頭 h_{f}", [["h_{f}｜= I·L", "eqrow"], [`｜= ${I}×${L} = **${r.hf.toFixed(3)} m**`, "eqrow"],
