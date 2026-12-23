@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>パイプライン摩擦損失水頭の計算</title>
+<meta name="claude:search" content="流量・管路長・管種・管内径を入力し、ヘーゼン・ウィリアムス公式でパイプラインの平均流速、動水勾配、摩擦損失水頭を求める計算ツール。流速係数Cの表を参照でき、白黒A4の計算書を表示・印刷できる。">
+<style>
+:root {
+  --bg:#f4f6f8; --panel:#ffffff; --border:#d5dbe1; --text:#1f2937; --muted:#6b7280;
+  --accent:#2563eb; --accent-dark:#1d4ed8; --ng:#dc2626; --blue:#1d4ed8;
+  --header-bg:#eef2ff; --eq-bg:#f8f9fb; --title-bg:#111827; --title-fg:#ffffff; --title-sub:#c5cbd3;
+  --input-bg:#ffffff; --on-accent:#ffffff;
+  --err-bg:#fef2f2; --err-bdr:#fecaca; --err-txt:#b91c1c;
+  --warn-bg:#fffbeb; --warn-bdr:#fcd34d; --warn-txt:#92400e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:#12161b; --panel:#1a2028; --border:#2c3541; --text:#e6eaf0; --muted:#9aa7b5;
+    --accent:#3b82f6; --accent-dark:#2563eb; --ng:#ff7b6b; --blue:#8ab8ff;
+    --header-bg:#1b2c40; --eq-bg:#161c23; --title-bg:#0b0e12; --title-fg:#ffffff; --title-sub:#c5cbd3;
+    --input-bg:#12161b; --on-accent:#ffffff;
+    --err-bg:#2a1517; --err-bdr:#7f2a2a; --err-txt:#ff9a8f;
+    --warn-bg:#2a2412; --warn-bdr:#7a6420; --warn-txt:#e8c96a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:#12161b; --panel:#1a2028; --border:#2c3541; --text:#e6eaf0; --muted:#9aa7b5;
+  --accent:#3b82f6; --accent-dark:#2563eb; --ng:#ff7b6b; --blue:#8ab8ff;
+  --header-bg:#1b2c40; --eq-bg:#161c23; --title-bg:#0b0e12; --title-fg:#ffffff; --title-sub:#c5cbd3;
+  --input-bg:#12161b; --on-accent:#ffffff;
+  --err-bg:#2a1517; --err-bdr:#7f2a2a; --err-txt:#ff9a8f;
+  --warn-bg:#2a2412; --warn-bdr:#7a6420; --warn-txt:#e8c96a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5;
+  font-family: "Segoe UI","Yu Gothic UI","Hiragino Sans","Meiryo",system-ui,sans-serif;
+}
+h1.title {
+  margin: 0; padding-block: 14px; padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--title-bg); color: var(--title-fg); font-size: 16px; font-weight: 600; text-align: center;
+}
+h1.title small { display: block; font-size: 12px; font-weight: 400; color: var(--title-sub); margin-top: 2px; }
+.layout {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 0;
+  max-width: 680px; margin: 0 auto; padding-block: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.layout > div { min-width: 0; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+.panel > h2 {
+  margin: -14px -16px 12px; padding: 8px 14px; font-size: 13px; font-weight: 700; background: var(--header-bg);
+  border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0;
+}
+
+/* 入力行 */
+.field-row { display: grid; grid-template-columns: 170px 112px 1fr; align-items: center; gap: 8px; margin-bottom: 8px; }
+.field-row.wide { grid-template-columns: 170px 1fr; }
+.field-row input {
+  width: 100%; padding: 6px 8px; font: inherit; color: var(--text); background: var(--input-bg);
+  border: 1px solid var(--border); border-radius: 4px; text-align: right; font-variant-numeric: tabular-nums;
+}
+.field-row input.txt { text-align: left; }
+.field-row select {
+  width: 100%; padding: 6px 8px; font: inherit; color: var(--text); background: var(--input-bg);
+  border: 1px solid var(--border); border-radius: 4px; font-variant-numeric: tabular-nums;
+  text-align: right; text-align-last: right;
+}
+.field-row input[aria-invalid="true"] { border-color: var(--ng); }
+.field-row .unit { color: var(--muted); font-size: 12px; }
+.spin { display: flex; min-width: 0; }
+.spin input { flex: 1; min-width: 0; border-radius: 4px 0 0 4px; }
+.spin-btns { display: flex; flex-direction: column; flex: none; width: 26px; }
+.sb {
+  flex: 1; padding: 0; border: 1px solid var(--border); border-left: none; border-radius: 0; background: var(--panel); color: var(--muted);
+  font-size: 9px; line-height: 1; touch-action: manipulation; user-select: none; -webkit-touch-callout: none;
+}
+.sb:first-child { border-radius: 0 4px 0 0; }
+.sb:last-child { border-radius: 0 0 4px 0; border-top: none; }
+.sb:hover { background: var(--header-bg); color: var(--text); }
+.sb:active { background: var(--border); }
+.field-row .fixed { font-variant-numeric: tabular-nums; }
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.helptext { color: var(--muted); font-size: 12px; margin: -2px 0 8px; }
+.sep { border: 0; border-top: 1px dashed var(--border); margin: 12px 0; }
+
+/* 結果行 */
+.sec-title { font-weight: 700; font-size: 13.5px; margin: 14px 0 6px; }
+.sec-title:first-child { margin-top: 2px; }
+.result-row {
+  display: grid; grid-template-columns: 1fr 96px 58px minmax(0, auto); align-items: center; gap: 6px;
+  padding: 3px 0; border-bottom: 1px dashed var(--border);
+}
+.result-row .val { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.result-row .unit { color: var(--muted); }
+.result-row.key { background: var(--header-bg); border-radius: 4px; padding: 6px 8px; border-bottom: none; margin: 4px 0; }
+.result-row.key .val { font-size: 1.15em; color: var(--blue); }
+#errors {
+  display: none; background: var(--err-bg); border: 1px solid var(--err-bdr); color: var(--err-txt); padding: 8px 12px;
+  border-radius: 6px; margin: 12px max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); font-weight: 600;
+}
+#errors ul { margin: 4px 0 0 1.2em; padding: 0; font-weight: 400; }
+
+sub, sup { font-size: .72em; line-height: 0; }
+
+#msg { display: none; margin: 0 0 14px; padding: 6px 12px; border-radius: 6px; font-size: 13px; }
+#msg.warn { display: block; background: var(--warn-bg); border: 1px solid var(--warn-bdr); color: var(--warn-txt); }
+#msg.err { display: block; background: var(--err-bg); border: 1px solid var(--err-bdr); color: var(--err-txt); }
+.btn-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 14px 0; }
+button {
+  cursor: pointer; font: inherit; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent);
+  padding: 7px 14px; border-radius: 5px;
+}
+button:hover { background: var(--accent-dark); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.secondary { background: var(--panel); color: var(--text); border-color: var(--border); }
+button.secondary:hover { background: var(--header-bg); }
+button.big { min-width: 11em; padding: 9px 22px; font-weight: 600; letter-spacing: .08em; }
+
+.notes { font-size: .85rem; color: var(--muted); }
+.notes ul { margin: 0; padding-left: 1.3em; }
+.notes li { margin-bottom: 4px; }
+
+/* 参考資料ダイアログ */
+dialog#refDlg {
+  padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text);
+  width: min(92vw, 560px); max-height: 88vh; box-shadow: 0 8px 32px rgba(0,0,0,.35);
+}
+dialog#refDlg[open] { display: flex; flex-direction: column; }
+dialog#refDlg::backdrop { background: rgba(0,0,0,.5); }
+.dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: var(--header-bg); border-bottom: 1px solid var(--border); }
+.dlg-head h2 { margin: 0; font-size: 14px; font-weight: 700; }
+.dlg-body { overflow: auto; padding: 0 14px 4px; min-height: 0; }
+.dlg-src { margin: 0; padding: 8px 14px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); }
+table.reftbl { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; text-align: center; font-size: 13px; }
+.reftbl th, .reftbl td { padding: 4px 8px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); }
+.reftbl th:first-child, .reftbl td:first-child { border-left: 1px solid var(--border); }
+.reftbl thead th { position: sticky; background: var(--header-bg); border-top: 1px solid var(--border); z-index: 1; font-weight: 700; }
+.reftbl thead tr:first-child th { top: 0; }
+.reftbl thead th { white-space: nowrap; }
+@media (max-width: 600px) { .reftbl { font-size: 12px; } .reftbl th, .reftbl td { padding: 4px 3px; } .dlg-body { padding: 0 8px 4px; } }
+
+/* スマホ：下部固定の結果バー */
+#mbar { display: none; }
+@media (max-width: 860px) {
+  body { padding-bottom: 70px; }
+  #mbar {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; gap: 16px; align-items: center; justify-content: center;
+    padding: 8px max(12px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+    background: var(--title-bg); color: var(--title-fg); box-shadow: 0 -2px 8px rgba(0,0,0,.25); font-variant-numeric: tabular-nums;
+  }
+  #mbar .m { display: flex; flex-direction: column; align-items: center; line-height: 1.25; }
+  #mbar .m small { font-size: 11px; color: var(--title-sub); }
+  #mbar .m b { font-size: 17px; }
+  #mbar .m b.qa { color: #7fd1ff; }
+}
+@media (max-width: 600px) {
+  h1.title { font-size: 15px; }
+  .layout { gap: 10px; }
+  .panel { padding: 12px; }
+  .panel > h2 { margin: -12px -12px 10px; padding: 8px 12px; }
+  .field-row { grid-template-columns: 116px 150px 1fr; gap: 6px; margin-bottom: 10px; }
+  .field-row.wide { grid-template-columns: 116px 1fr; }
+  .field-row input, .field-row select { padding: 9px 8px; font-size: 16px; }
+  .result-row { grid-template-columns: 1fr 84px 62px; font-size: 16px; }
+  .result-row .unit { font-size: 14px; }
+  .sec-title { font-size: 16px; }
+  .result-row .ex { grid-column: 1 / -1; text-align: right; }
+  button { padding: 10px 14px; }
+  .spin-btns { flex-direction: row; width: 78px; }
+  .sb { font-size: 13px; border-top: 1px solid var(--border); }
+  .sb:first-child { border-radius: 0; }
+  .sb:last-child { border-radius: 0 4px 4px 0; border-top: 1px solid var(--border); }
+  #printBtn, .title-row { display: none; }
+}
+
+/* 印刷用（画面では非表示。結果表示とは別のシンプルな計算書） */
+#printArea { display: none; background: #fff; color: #000; font-family: "MS Gothic","ＭＳ ゴシック","Meiryo",monospace; }
+#printArea, #printArea * { color: #000 !important; }
+#pvbar { display: none; }
+@page { size: A4 portrait; margin: 15mm 20mm; }
+@media print {
+  body { background: #fff; color: #000; padding: 0; }
+  .scr, #pvbar { display: none !important; }
+  #printArea { display: block; }
+}
+@media screen {
+  body.pv { background: #fff; color: #000; }
+  body.pv .scr { display: none !important; }
+  body.pv #pvbar {
+    display: flex; position: fixed; top: 0; left: 0; right: 0; z-index: 20; gap: 8px; justify-content: center; align-items: center;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 8px max(12px, env(safe-area-inset-left, 0px));
+    background: #fff; color: #000; border-bottom: 1px solid #000;
+  }
+  #pvbar .pvmsg { font-size: 12px; color: #000; }
+  #pvbar button { background: #fff; color: #000; border: 1px solid #000; }
+  #pvbar button.main, #pvbar button:hover { background: #000; color: #fff; }
+  body.pv #printArea {
+    display: block; width: min(calc(100% - 24px), 210mm); margin: calc(64px + env(safe-area-inset-top, 0px)) auto 24px;
+    padding: 15mm 20mm; border: 1px solid #000; overflow-x: auto;
+  }
+}
+@media screen and (max-width: 600px) { body.pv #printArea { padding: 12px; } }
+#printArea .p-title { font-weight: 700; font-size: 16px; margin-bottom: 4px; }
+#printArea .p-meta { font-size: 14px; margin-bottom: 10px; }
+#printArea .p-sec { font-weight: 700; font-size: 15px; margin: 14px 0 6px; }
+#printArea .p-line { font-size: 14px; line-height: 1.55; margin-left: 12px; overflow-wrap: anywhere; }
+#printArea .p-line.pad { margin-left: 28px; }
+#printArea .p-line.res { font-weight: 700; }
+#printArea .p-line.leg, #printArea .p-line.leg2 { display: flex; align-items: flex-start; }
+#printArea .lg-sym { flex: none; width: 7em; display: flex; justify-content: flex-end; }
+#printArea .lg-lead { margin-right: auto; margin-left: -16px; white-space: nowrap; }
+#printArea .lg-desc { flex: 1; min-width: 0; }
+#printArea .p-block { break-inside: avoid; }
+#printArea .p-line.eqrow { display: flex; align-items: flex-start; }
+#printArea .eq-sym { flex: none; width: 3.4em; }
+#printArea .eq-body { flex: 1; min-width: 0; }
+#printArea .p-line.note { font-size: 13px; line-height: 1.6; color: #000; }
+#printArea sub, #printArea sup { font-size: .75em; }
+.field-row select.left { text-align: left; text-align-last: left; }
+.helptext.caution { color: var(--warn-txt); }
+.dlg-body h3 { font-size: 13.5px; margin: 14px 0 6px; }
+.dlg-notes { font-size: 12px; color: var(--muted); } .dlg-notes p { margin: 6px 0; }
+.reftbl td.nm { text-align: left; }
+@media (max-width: 600px) { .field-row { grid-template-columns: 96px minmax(0, 190px) 1fr; } .field-row.wide { grid-template-columns: 96px 1fr; } }
+</style>
+</head>
+<body>
+<h1 class="title scr">パイプライン摩擦損失水頭の計算
+  <small>ヘーゼン・ウィリアムス公式　式(7.2.3d)</small></h1>
+
+<div id="errors" class="scr" role="alert"></div>
+
+<div class="layout scr">
+  <div>
+    <div class="panel">
+      <h2>設計条件</h2>
+      <div class="field-row wide title-row"><label for="title">件名・路線名</label>
+        <input type="text" class="txt" id="title" autocomplete="off" placeholder="例：○○幹線 No.1～No.2"></div>
+      <div class="field-row"><label for="Q">流量 Q</label><span class="spin"><input type="text" id="Q" value="0.1000" inputmode="decimal" autocomplete="off"><span class="spin-btns"><button type="button" class="sb" data-for="Q" data-dir="1" tabindex="-1" aria-label="流量を増やす">▲</button><button type="button" class="sb" data-for="Q" data-dir="-1" tabindex="-1" aria-label="流量を減らす">▼</button></span></span><span class="unit">m³/s</span></div>
+      <div class="field-row"><label for="L">管路長 L</label><span class="spin"><input type="text" id="L" value="1000.00" inputmode="decimal" autocomplete="off"><span class="spin-btns"><button type="button" class="sb" data-for="L" data-dir="1" tabindex="-1" aria-label="管路長を増やす">▲</button><button type="button" class="sb" data-for="L" data-dir="-1" tabindex="-1" aria-label="管路長を減らす">▼</button></span></span><span class="unit">m</span></div>
+      <hr class="sep">
+      <div class="field-row wide"><label for="pipe">管種（内面の状態）</label><select id="pipe" class="left"></select></div>
+      <div class="field-row"><label for="DN">呼び径</label><span class="spin"><input type="text" id="DN" value="300" inputmode="decimal" autocomplete="off"><span class="spin-btns"><button type="button" class="sb" data-for="DN" data-dir="1" tabindex="-1" aria-label="呼び径を増やす">▲</button><button type="button" class="sb" data-for="DN" data-dir="-1" tabindex="-1" aria-label="呼び径を減らす">▼</button></span></span><span class="unit">mm</span></div>
+      <div class="field-row"><label for="D">管内径 D</label><span class="spin"><input type="text" id="D" value="300" inputmode="decimal" autocomplete="off"><span class="spin-btns"><button type="button" class="sb" data-for="D" data-dir="1" tabindex="-1" aria-label="管内径を増やす">▲</button><button type="button" class="sb" data-for="D" data-dir="-1" tabindex="-1" aria-label="管内径を減らす">▼</button></span></span><span class="unit">mm</span></div>
+      <div class="helptext">呼び径を変えると、管内径 D に同じ値が入ります。実内径が呼び径と異なる管は、D を実内径に直してください。</div>
+      <div class="field-row"><label for="C">流速係数 C</label><span class="spin"><input type="text" id="C" value="150" inputmode="decimal" autocomplete="off"><span class="spin-btns"><button type="button" class="sb" data-for="C" data-dir="1" tabindex="-1" aria-label="流速係数を増やす">▲</button><button type="button" class="sb" data-for="C" data-dir="-1" tabindex="-1" aria-label="流速係数を減らす">▼</button></span></span><span class="unit"></span></div>
+      <div class="helptext" id="cNote" aria-live="polite"></div>
+    </div>
+
+    <div class="btn-row">
+      <button type="button" class="big" id="calcBtn">計算実行</button>
+      <button type="button" class="big" id="printBtn">計算書出力(印刷)</button>
+      <button type="button" class="big secondary" id="refBtn">参考資料</button>
+    </div>
+
+    <div id="msg" role="status"></div>
+    <div class="panel">
+      <h2>計算結果</h2>
+      <div id="resultRows"></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="panel notes">
+      <h2>留意点</h2>
+      <ul>
+        <li>計算するのは直管部の<b>摩擦損失水頭だけ</b>です。曲がり・分岐・弁・流入出などの局部損失は含みません。</li>
+        <li>口径・管種・流量が途中で変わる路線は、区間ごとに計算して合計してください。</li>
+        <li>管種か呼び径を変えると、流速係数 C は表-7.2.2 の標準値に戻ります。C は手入力で変更できます。</li>
+        <li>各段階で四捨五入した値を次の計算に使います（V と h<sub>f</sub> は小数第3位、I は有効数字5桁）。</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div id="mbar" class="scr" aria-live="polite">
+  <div class="m"><small>流速 V (m/s)</small><b id="mV">---</b></div>
+  <div class="m"><small>摩擦損失水頭 hf (m)</small><b id="mH" class="qa">---</b></div>
+</div>
+
+<dialog id="refDlg" aria-labelledby="refTitle">
+  <div class="dlg-head"><h2 id="refTitle">参考資料</h2><button type="button" class="secondary" id="refClose">閉じる</button></div>
+  <div class="dlg-body">
+    <h3>表-7.2.2 流速係数 C の値</h3>
+    <table class="reftbl" id="refC"></table>
+    <div class="dlg-notes">
+      <p>注1) JIS G 3443-4 によるエポキシ樹脂塗装は、十分な経年変化後の水理データがないため本表の値を適用してよい。ただし呼び径 800mm 以上は暫定標準値として C＝150 を適用してよい。呼び径 800mm 未満で現場溶接部の内面塗装を行わない場合は本表の値を適用し、十分な管理の下で行う場合は C＝150 を適用することができる。</p>
+      <p>注2) 呼び径 150mm 以下の管路では、C＝140 を標準とする。</p>
+      <p>注3) ALW 形ダクタイル鋳鉄管（シリカエポキシ樹脂粉体塗装）は、暫定標準値として C＝140 を適用してよい。</p>
+      <p>注4) ガラス繊維強化ポリエチレン管は、ポリエチレン管と同等の流速係数とする。</p>
+    </div>
+    <h3>表-7.2.1 ポンプ圧送式の平均流速</h3>
+    <table class="reftbl" id="refV"></table>
+  </div>
+  <p class="dlg-src">出典：提供資料（PDF）p.184～186。注は要約です。</p>
+</dialog>
+
+<div id="pvbar">
+  <button type="button" class="secondary" id="pvBack">戻る</button>
+  <button type="button" class="main" id="pvPrint">印刷</button>
+  <span class="pvmsg">用紙表示です。印刷が始まらないときは、HTMLファイルをブラウザで直接開いてください。</span>
+</div>
+<div id="printArea"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+// 表-7.2.1 ポンプ圧送式の平均流速 [口径(mm), 平均流速(m/s)]（参考資料の表示用）
+const REF_V = [["75～150", "0.7～1.0"], ["200～400", "0.9～1.6"], ["450～800", "1.2～1.8"], ["900～1,500", "1.3～2.0"], ["1,600～3,000", "1.4～2.5"]];
+
+// BEGIN-LOGIC
+// 表-7.2.2 流速係数 C。std: 標準値、min/max: 最小値・最大値、small: 呼び径150mm以下の標準値（注2）
+const PIPES = [
+  { id: "cast",   name: "鋳鉄管（塗装なし）", std: 100, min: 80, max: 150 },
+  { id: "steel",  name: "鋼管（塗装なし）", std: 100, min: 90, max: 150 },
+  { id: "epoxy",  name: "水道用液状エポキシ塗装管（鋼）", note: "注1", epoxy: true },
+  { id: "epoxy150", name: "水道用液状エポキシ塗装管（鋼）C=150 適用", std: 150, note: "注1", extra: true },
+  { id: "mortar", name: "モルタルライニング管（鋳鉄）", std: 130, min: 120, max: 150 },
+  { id: "alw",    name: "ALW形ダクタイル鋳鉄管", std: 140, note: "注3", extra: true },
+  { id: "hume",   name: "遠心力鉄筋コンクリート管", std: 130, min: 120, max: 140 },
+  { id: "pc",     name: "プレストレストコンクリート管", std: 130, min: 120, max: 140 },
+  { id: "pvc",    name: "硬質ポリ塩化ビニル管", std: 150, min: 140, max: 160, small: 140, note: "注2" },
+  { id: "pe",     name: "ポリエチレン管", std: 150, min: 130, max: 170, small: 140, note: "注2" },
+  { id: "gfpe",   name: "ガラス繊維強化ポリエチレン管", std: 150, min: 130, max: 170, small: 140, note: "注4・注2", extra: true },
+  { id: "frpm",   name: "強化プラスチック複合管", std: 150, max: 160, small: 140, note: "注2" },
+];
+// エポキシ塗装管の口径区分 [下限, 上限, C, 表示]
+const EPOXY = [[800, Infinity, 130, "φ800mm 以上"], [600, 700, 120, "φ700～600mm"], [350, 500, 110, "φ500～350mm"], [0, 300, 100, "φ300mm 以下"]];
+
+// 管種と呼び径から C の標準値を返す。区分のすき間（φ750 など）は、損失が大きく出る小口径側の C とする
+function stdC(id, DN) {
+  const p = PIPES.find(x => x.id === id);
+  if (p.epoxy) {
+    const k = EPOXY.find(e => DN >= e[0]);
+    return { C: k[2], why: k[3], gap: DN > k[1] };
+  }
+  if (p.small && DN <= 150) return { C: p.small, why: "呼び径150mm以下", gap: false };
+  return { C: p.std, why: "", gap: false };
+}
+
+// 四捨五入。2進数の誤差で手計算とずれないよう、15桁に揃えてから丸める
+const rnd = (x, d) => { const k = 10 ** d; return Math.round(Number((x * k).toPrecision(15))) / k; };
+const rndSig = (x, n) => Number(x.toPrecision(n));
+
+// Q: 流量(m3/s), Dmm: 管内径(mm), L: 管路長(m), C: 流速係数
+function core(Q, Dmm, L, C) {
+  const D = Dmm / 1000;
+  const V = rnd(4 * Q / (Math.PI * D * D), 3);
+  const I = rndSig(10.67 * C ** -1.85 * D ** -4.87 * Q ** 1.85, 5);   // 式(7.2.3d)
+  const hf = rnd(I * L, 3);
+  return { D, V, I, hf };
+}
+// END-LOGIC
+
+// 有効数字 n 桁で、指数表記にせず表示する
+const fmtSig = (x, n) => x.toFixed(Math.min(20, Math.max(0, n - 1 - Math.floor(Math.log10(x)))));
+// 入力値の表示。標準の桁まで 0 を補い、それより細かい入力は切り捨てずに残す
+const decs = x => { const s = x.toFixed(6).replace(/0+$/, ""); return s.length - s.indexOf(".") - 1; };
+const fmtIn = (x, d) => x.toFixed(Math.max(d, decs(x)));
+
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// 印刷用の記法: _{x} 添字、^{x} 上付き、**x** 太字、「記号｜= 式」は等号揃え、「記号：説明」(leg) は凡例
+const conv = s => esc(s).replace(/_\{([^}]*)\}/g, "<sub>$1</sub>").replace(/\^\{([^}]*)\}/g, "<sup>$1</sup>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+function lineHTML([m, cls]) {
+  let body = conv(m);
+  if (cls.includes("eqrow")) {
+    const [a, b] = m.split("｜");
+    body = `<span class="eq-sym">${conv(a)}</span><span class="eq-body">${conv(b)}</span>`;
+  } else if (cls.includes("leg")) {
+    const i = m.indexOf("：");
+    body = `<span class="lg-sym">${cls.includes("lead") ? '<span class="lg-lead">ここに、</span>' : ""}<span>${conv(m.slice(0, i))}</span></span><span class="lg-desc">${conv(m.slice(i))}</span>`;
+  }
+  return `<div class="p-line pad ${cls}">${body}</div>`;
+}
+
+function printHTML(v, r) {
+  const p = PIPES.find(x => x.id === v.pipe), s = stdC(v.pipe, v.DN);
+  const Q = fmtIn(v.Q, 4), L = fmtIn(v.L, 2), D = fmtIn(r.D, 3), C = fmtIn(v.C, 0), I = fmtSig(r.I, 5);
+  const src = v.C === s.C ? `表-7.2.2 の標準値${p.note ? "・" + p.note : ""}` : `設計者設定値。表-7.2.2 の標準値は ${s.C}`;
+  const secs = [
+    ["設計条件", [
+      [`流量 Q = ${Q} m³/s`, ""], [`管路長 L = ${L} m`, ""],
+      [`管種：${p.name}　呼び径 ${fmtIn(v.DN, 0)} mm`, ""],
+      [`管内径 D = ${fmtIn(v.D, 0)} mm = ${D} m`, ""],
+      [`流速係数 C = ${C}（${src}）`, ""]]],
+    ["計算式（ヘーゼン・ウィリアムス公式）", [
+      ["V = 4·Q/(π·D^{2})", ""],
+      ["I = h_{f}/L = 10.67·C^{-1.85}·D^{-4.87}·Q^{1.85}　……式(7.2.3d)", ""],
+      ["h_{f} = I·L", ""],
+      ["V：平均流速 (m/s)", "leg lead"], ["I：動水勾配", "leg"], ["h_{f}：摩擦損失水頭 (m)", "leg"],
+      ["Q：流量 (m³/s)", "leg"], ["C：流速係数", "leg"], ["D：管内径 (m)", "leg"], ["L：管路長 (m)", "leg"]]],
+    ["平均流速 V", [["V｜= 4·Q/(π·D^{2})", "eqrow"], [`｜= 4×${Q}/(π×${D}^{2}) = **${r.V.toFixed(3)} m/s**`, "eqrow"]]],
+    ["動水勾配 I", [["I｜= 10.67·C^{-1.85}·D^{-4.87}·Q^{1.85}", "eqrow"],
+      [`｜= 10.67×${C}^{-1.85}×${D}^{-4.87}×${Q}^{1.85}`, "eqrow"], [`｜= **${I}**（${fmtSig(r.I * 1000, 5)} ‰）`, "eqrow"]]],
+    ["摩擦損失水頭 h_{f}", [["h_{f}｜= I·L", "eqrow"], [`｜= ${I}×${L} = **${r.hf.toFixed(3)} m**`, "eqrow"],
+      ["局部損失（曲がり・分岐・弁等）は含まない。", ""]]],
+  ];
+  return `<div class="p-title">■ パイプライン摩擦損失水頭の計算</div>` + (v.title ? `<div class="p-meta">${esc(v.title)}</div>` : "") +
+    secs.map(([t, ls]) => `<div class="p-block"><div class="p-sec">【${conv(t)}】</div>${ls.map(lineHTML).join("")}</div>`).join("");
+}
+
+/* ---------- 入力の読み取りと検証 ---------- */
+// [下限, 上限, 小数桁, 名称, 単位, スピンの刻み]
+const FIELDS = {
+  Q: [0.0001, 100, 4, "流量 Q", "m³/s", 0.01], L: [0.01, 100000, 2, "管路長 L", "m", 10],
+  DN: [10, 5000, 0, "呼び径", "mm", 50], D: [10, 5000, 0, "管内径 D", "mm", 1], C: [50, 200, 0, "流速係数 C", "", 5],
+};
+const norm = s => s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[．。]/g, ".").replace(/\s/g, "")
+  .replace(/[，、]/g, ",").replace(/^\d{1,3}(,\d{3})+(?=\.|$)/, m => m.replace(/,/g, ""));   // 1,000 は桁区切りとして読む
+// 小数第7位以下は計算書に表示できないため、読み取り時に第6位へ丸める（表示値と計算値を必ず一致させる）
+const num = id => { const s = norm($(id).value); return /^(\d+(\.\d*)?|\.\d+)$/.test(s) ? rnd(Number(s), 6) : NaN; };
+const inRange = (id, x) => x >= FIELDS[id][0] && x <= FIELDS[id][1];
+
+function readInputs() {
+  const v = { title: $("title").value.trim(), pipe: $("pipe").value }, err = [];
+  for (const [id, [lo, hi, , name, unit]] of Object.entries(FIELDS)) {
+    v[id] = num(id);
+    const bad = !inRange(id, v[id]);
+    $(id).setAttribute("aria-invalid", String(bad));
+    if (bad) err.push(`${name} は ${lo} 〜 ${hi} の数値を入力してください${unit && `（${unit}）`}。`);
+  }
+  return { v, err };
+}
+
+/* ---------- 流速係数 C の連動 ---------- */
+function applyStdC() {
+  const DN = num("DN");
+  if (inRange("DN", DN)) $("C").value = stdC($("pipe").value, DN).C;
+}
+function updateCNote() {
+  const DN = num("DN"), C = num("C"), el = $("cNote");
+  el.className = "helptext";
+  if (!inRange("DN", DN)) { el.textContent = ""; return; }
+  const p = PIPES.find(x => x.id === $("pipe").value), s = stdC(p.id, DN), t = [];
+  t.push(`標準値 ${s.C}（表-7.2.2${p.note ? " " + p.note : ""}${s.why ? "、" + s.why : ""}）`);
+  if (p.min || p.max) t.push(`表の範囲 ${p.min || "－"}～${p.max}`);
+  let warn = false;
+  if (s.gap) { warn = true; t.push(`呼び径 ${DN} mm は表の口径区分にないため、小口径側の値としています`); }
+  if (p.id === "epoxy150") { warn = true; t.push(DN >= 800 ? "呼び径800mm以上の暫定標準値です" : "呼び径800mm未満は、現場溶接部の内面塗装を十分な管理の下で行う場合に限ります"); }
+  if ((p.min && C < p.min) || (p.max && C > p.max)) { warn = true; t.push(`入力した C＝${C} は表の範囲外です`); }
+  else if (C !== s.C && Number.isFinite(C)) t.push("標準値から変更されています");
+  if (warn) el.className = "helptext caution";
+  el.textContent = t.join("。") + "。";
+}
+
+/* ---------- 描画 ---------- */
+let printable = false;
+const row = (label, val, unit, cls = "") =>
+  `<div class="result-row ${cls}"><span>${label}</span><span class="val">${val}</span><span class="unit">${unit}</span></div>`;
+function show(r) {
+  const D = "---";
+  $("resultRows").innerHTML = row("平均流速 V", r ? r.V.toFixed(3) : D, "m/s") + row("動水勾配 I", r ? fmtSig(r.I * 1000, 5) : D, "‰") +
+    row("摩擦損失水頭 h<sub>f</sub>", r ? r.hf.toFixed(3) : D, "m", "key");
+  $("mV").textContent = r ? r.V.toFixed(3) : D;
+  $("mH").textContent = r ? r.hf.toFixed(3) : D;
+  printable = !!r;
+  if (!r) $("printArea").innerHTML = "";
+}
+function setMsg(text, kind) { $("msg").className = kind || ""; $("msg").textContent = text || ""; }
+function showErrors(err) {
+  $("errors").style.display = err.length ? "block" : "none";
+  $("errors").innerHTML = err.length ? "<strong>入力を確認してください</strong><ul>" + err.map(e => `<li>${esc(e)}</li>`).join("") + "</ul>" : "";
+}
+function formatField(id) { const x = num(id); if (Number.isFinite(x)) $(id).value = fmtIn(x, FIELDS[id][2]); }
+
+function runCalc() {
+  const { v, err } = readInputs();
+  showErrors(err);
+  setMsg("");
+  if (err.length) { show(null); window.scrollTo(0, 0); return; }
+  Object.keys(FIELDS).forEach(formatField);
+  const r = core(v.Q, v.D, v.L, v.C);
+  show(r);
+  $("printArea").innerHTML = printHTML(v, r);
+}
+
+/* ---------- イベント ---------- */
+function onChange(id) {
+  if (id === "DN" && inRange("DN", num("DN"))) $("D").value = fmtIn(num("DN"), 0);
+  if (id === "DN" || id === "pipe") applyStdC();
+  updateCNote();
+  showErrors([]);
+  readInputs();
+  show(null);
+  setMsg("設計条件が変更されました。「計算実行」を押すと結果を表示します。", "warn");
+}
+function step(id, dir) {
+  const [lo, hi, dec, , , stp] = FIELDS[id], x = num(id);
+  const v = Number.isFinite(x) ? Math.min(hi, Math.max(lo, rnd(x + dir * stp, 6))) : lo;
+  $(id).value = fmtIn(v, dec);
+  $(id).dispatchEvent(new Event("input"));
+}
+let repeat = null;
+const stopRepeat = () => { clearTimeout(repeat); clearInterval(repeat); repeat = null; };
+document.querySelectorAll(".sb").forEach(b => {
+  const id = b.dataset.for, dir = Number(b.dataset.dir);
+  b.addEventListener("pointerdown", e => {
+    e.preventDefault(); stopRepeat(); step(id, dir);
+    repeat = setTimeout(() => { repeat = setInterval(() => step(id, dir), 70); }, 400);
+  });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => b.addEventListener(ev, stopRepeat));
+});
+
+$("pipe").innerHTML = PIPES.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
+$("pipe").value = "pvc";
+const ORDER = ["title", "Q", "L", "pipe", "DN", "D", "C"];
+ORDER.forEach((id, i) => {
+  const el = $(id);
+  if (id === "pipe") { el.addEventListener("change", () => onChange(id)); return; }
+  el.addEventListener("input", () => onChange(id));
+  if (id in FIELDS) el.addEventListener("blur", () => formatField(id));
+  el.addEventListener("keydown", e => {
+    if (id in FIELDS && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); step(id, e.key === "ArrowUp" ? 1 : -1); return; }
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();
+    if (ORDER[i + 1]) $(ORDER[i + 1]).focus(); else { runCalc(); el.blur(); }
+  });
+});
+$("calcBtn").addEventListener("click", runCalc);
+
+/* ---------- 参考資料 ---------- */
+{
+  const d = x => x || "－";
+  const tr = (n, a, b, c) => `<tr><td class="nm">${n}</td><td>${d(a)}</td><td>${d(b)}</td><td>${d(c)}</td></tr>`;
+  $("refC").innerHTML = "<thead><tr><th>管（内面の状態）</th><th>最大値</th><th>最小値</th><th>標準値</th></tr></thead><tbody>" +
+    PIPES.filter(p => !p.extra).map(p => p.epoxy ? EPOXY.map(e => tr(`${p.name}${p.note} ${e[3]}`, 0, 0, e[2])).join("") : tr(p.name + (p.note || ""), p.max, p.min, p.std)).join("") + "</tbody>";
+  $("refV").innerHTML = "<thead><tr><th>口径 (mm)</th><th>平均流速 (m/s)</th></tr></thead><tbody>" + REF_V.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("") + "</tbody>";
+}
+const refDlg = $("refDlg");
+$("refBtn").addEventListener("click", () => refDlg.showModal());
+$("refClose").addEventListener("click", () => refDlg.close());
+refDlg.addEventListener("click", e => { if (e.target === refDlg) refDlg.close(); });
+
+/* ---------- 印刷 ---------- */
+function setPreview(on) { document.body.classList.toggle("pv", on); window.scrollTo(0, 0); }
+$("printBtn").addEventListener("click", () => {
+  if (!printable) { setMsg("計算が実行されていません。「計算実行」を押してから出力してください。", "err"); return; }
+  setPreview(true);
+});
+// A4 1ページ（170mm×267mm）をはみ出す場合だけ縮小する
+function fitPrint() {
+  const pa = $("printArea");
+  pa.style.cssText = "display:block;position:absolute;left:-9999px;top:0;width:170mm;padding:0;margin:0;";
+  const h = pa.scrollHeight, maxH = 267 / 25.4 * 96;
+  pa.style.cssText = "";
+  if (h > maxH) pa.style.zoom = (maxH / h * 0.97).toFixed(3);
+}
+window.addEventListener("beforeprint", fitPrint);
+window.addEventListener("afterprint", () => { $("printArea").style.zoom = ""; });
+$("pvBack").addEventListener("click", () => setPreview(false));
+$("pvPrint").addEventListener("click", () => { try { window.print(); } catch (_) {} });
+
+updateCNote();
+runCalc();
+</script>
+<!-- 公開ページの更新時に、入力途中の値を復元する（単体で開いたときは何もしない） -->
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&c!==b)if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
