@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>鋼管質量計算</title>
+<meta name="claude:search" content="水輸送用塗覆装鋼管（JIS G 3443-1）の1m当たり質量と内径を計算するツール。呼び径と種類を選び管厚を入力すると、外径を固定して内径と質量を求める。管厚別の一覧、製造可能最小管厚との比較、白黒の印刷用計算書、参考資料の表を含む。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+/* 画面は1列、印刷は別建てのシンプルな計算書 */
+:root {
+  --bg:#f4f6f8; --panel:#ffffff; --border:#d5dbe1; --text:#1f2937; --muted:#6b7280;
+  --accent:#2563eb; --accent-dark:#1d4ed8; --ng:#dc2626; --blue:#1d4ed8;
+  --header-bg:#eef2ff; --eq-bg:#f8f9fb; --title-bg:#111827; --title-fg:#ffffff; --title-sub:#c5cbd3;
+  --input-bg:#ffffff; --on-accent:#ffffff;
+  --err-bg:#fef2f2; --err-bdr:#fecaca; --err-txt:#b91c1c;
+  --warn-bg:#fffbeb; --warn-bdr:#fcd34d; --warn-txt:#92400e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:#12161b; --panel:#1a2028; --border:#2c3541; --text:#e6eaf0; --muted:#9aa7b5;
+    --accent:#3b82f6; --accent-dark:#2563eb; --ng:#ff7b6b; --blue:#8ab8ff;
+    --header-bg:#1b2c40; --eq-bg:#161c23; --title-bg:#0b0e12; --title-fg:#ffffff; --title-sub:#c5cbd3;
+    --input-bg:#12161b; --on-accent:#ffffff;
+    --err-bg:#2a1517; --err-bdr:#7f2a2a; --err-txt:#ff9a8f;
+    --warn-bg:#2a2412; --warn-bdr:#7a6420; --warn-txt:#e8c96a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:#12161b; --panel:#1a2028; --border:#2c3541; --text:#e6eaf0; --muted:#9aa7b5;
+  --accent:#3b82f6; --accent-dark:#2563eb; --ng:#ff7b6b; --blue:#8ab8ff;
+  --header-bg:#1b2c40; --eq-bg:#161c23; --title-bg:#0b0e12; --title-fg:#ffffff; --title-sub:#c5cbd3;
+  --input-bg:#12161b; --on-accent:#ffffff;
+  --err-bg:#2a1517; --err-bdr:#7f2a2a; --err-txt:#ff9a8f;
+  --warn-bg:#2a2412; --warn-bdr:#7a6420; --warn-txt:#e8c96a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5;
+  font-family: "Segoe UI","Yu Gothic UI","Hiragino Sans","Meiryo",system-ui,sans-serif;
+}
+h1.title {
+  margin: 0; padding-block: 14px; padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--title-bg); color: var(--title-fg); font-size: 16px; font-weight: 600; text-align: center;
+}
+h1.title small { display: block; font-size: 12px; font-weight: 400; color: var(--title-sub); margin-top: 2px; }
+.layout {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 0;
+  max-width: 680px; margin: 0 auto; padding-block: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.layout > div { min-width: 0; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+.panel > h2 {
+  margin: -14px -16px 12px; padding: 8px 14px; font-size: 13px; font-weight: 700; background: var(--header-bg);
+  border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0;
+}
+
+/* 入力行 */
+.field-row { display: grid; grid-template-columns: 170px 112px 1fr; align-items: center; gap: 8px; margin-bottom: 8px; }
+.field-row.wide { grid-template-columns: 170px 1fr; }
+.field-row input {
+  width: 100%; padding: 6px 8px; font: inherit; color: var(--text); background: var(--input-bg);
+  border: 1px solid var(--border); border-radius: 4px; text-align: right; font-variant-numeric: tabular-nums;
+}
+.field-row input.txt { text-align: left; }
+.field-row select {
+  width: 100%; padding: 6px 8px; font: inherit; color: var(--text); background: var(--input-bg);
+  border: 1px solid var(--border); border-radius: 4px; font-variant-numeric: tabular-nums;
+  text-align: right; text-align-last: right;
+}
+.field-row input[aria-invalid="true"] { border-color: var(--ng); }
+.field-row .unit { color: var(--muted); font-size: 12px; }
+.spin { display: flex; min-width: 0; }
+.spin input { flex: 1; min-width: 0; border-radius: 4px 0 0 4px; }
+.spin-btns { display: flex; flex-direction: column; flex: none; width: 26px; }
+.sb {
+  flex: 1; padding: 0; border: 1px solid var(--border); border-left: none; border-radius: 0; background: var(--panel); color: var(--muted);
+  font-size: 9px; line-height: 1; touch-action: manipulation; user-select: none; -webkit-touch-callout: none;
+}
+.sb:first-child { border-radius: 0 4px 0 0; }
+.sb:last-child { border-radius: 0 0 4px 0; border-top: none; }
+.sb:hover { background: var(--header-bg); color: var(--text); }
+.sb:active { background: var(--border); }
+.field-row .fixed { font-variant-numeric: tabular-nums; }
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.helptext { color: var(--muted); font-size: 12px; margin: -2px 0 8px; }
+.sep { border: 0; border-top: 1px dashed var(--border); margin: 12px 0; }
+
+/* 結果行 */
+.sec-title { font-weight: 700; font-size: 13.5px; margin: 14px 0 6px; }
+.sec-title:first-child { margin-top: 2px; }
+.result-row {
+  display: grid; grid-template-columns: 1fr 96px 58px minmax(0, auto); align-items: center; gap: 6px;
+  padding: 3px 0; border-bottom: 1px dashed var(--border);
+}
+.result-row .val { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.result-row .unit { color: var(--muted); }
+.result-row.key { background: var(--header-bg); border-radius: 4px; padding: 6px 8px; border-bottom: none; margin: 4px 0; }
+.result-row.key .val { font-size: 1.15em; color: var(--blue); }
+#errors {
+  display: none; background: var(--err-bg); border: 1px solid var(--err-bdr); color: var(--err-txt); padding: 8px 12px;
+  border-radius: 6px; margin: 12px max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); font-weight: 600;
+}
+#errors ul { margin: 4px 0 0 1.2em; padding: 0; font-weight: 400; }
+
+sub, sup { font-size: .72em; line-height: 0; }
+
+#msg { display: none; margin: 0 0 14px; padding: 6px 12px; border-radius: 6px; font-size: 13px; }
+#msg.warn { display: block; background: var(--warn-bg); border: 1px solid var(--warn-bdr); color: var(--warn-txt); }
+#msg.err { display: block; background: var(--err-bg); border: 1px solid var(--err-bdr); color: var(--err-txt); }
+.btn-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 14px 0; }
+button {
+  cursor: pointer; font: inherit; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent);
+  padding: 7px 14px; border-radius: 5px;
+}
+button:hover { background: var(--accent-dark); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.secondary { background: var(--panel); color: var(--text); border-color: var(--border); }
+button.secondary:hover { background: var(--header-bg); }
+button.big { min-width: 11em; padding: 9px 22px; font-weight: 600; letter-spacing: .08em; }
+
+.notes { font-size: .85rem; color: var(--muted); }
+.notes ul { margin: 0; padding-left: 1.3em; }
+.notes li { margin-bottom: 4px; }
+
+/* 参考資料ダイアログ */
+dialog#refDlg {
+  padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text);
+  width: min(92vw, 560px); max-height: 88vh; box-shadow: 0 8px 32px rgba(0,0,0,.35);
+}
+dialog#refDlg[open] { display: flex; flex-direction: column; }
+dialog#refDlg::backdrop { background: rgba(0,0,0,.5); }
+.dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: var(--header-bg); border-bottom: 1px solid var(--border); }
+.dlg-head h2 { margin: 0; font-size: 14px; font-weight: 700; }
+.dlg-body { overflow: auto; padding: 0 14px 4px; min-height: 0; }
+.dlg-src { margin: 0; padding: 8px 14px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); }
+table.reftbl { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; text-align: center; font-size: 13px; }
+.reftbl th, .reftbl td { padding: 4px 8px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); }
+.reftbl th:first-child, .reftbl td:first-child { border-left: 1px solid var(--border); }
+.reftbl thead th { position: sticky; background: var(--header-bg); border-top: 1px solid var(--border); z-index: 1; font-weight: 700; }
+.reftbl thead tr:first-child th { top: 0; }
+.reftbl thead tr:nth-child(2) th { top: 29px; }
+.reftbl tbody tr.gs td { border-top: 2px solid var(--text); }
+.reftbl td.bcell { font-weight: 700; background: var(--eq-bg); }
+.reftbl thead th { white-space: nowrap; }
+@media (max-width: 600px) { .reftbl { font-size: 12px; } .reftbl th, .reftbl td { padding: 4px 3px; } .dlg-body { padding: 0 8px 4px; } }
+
+/* スマホ：下部固定の結果バー */
+#mbar { display: none; }
+@media (max-width: 860px) {
+  body { padding-bottom: 70px; }
+  #mbar {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; gap: 16px; align-items: center; justify-content: center;
+    padding: 8px max(12px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+    background: var(--title-bg); color: var(--title-fg); box-shadow: 0 -2px 8px rgba(0,0,0,.25); font-variant-numeric: tabular-nums;
+  }
+  #mbar .m { display: flex; flex-direction: column; align-items: center; line-height: 1.25; }
+  #mbar .m small { font-size: 11px; color: var(--title-sub); }
+  #mbar .m b { font-size: 17px; }
+  #mbar .m b.qa { color: #7fd1ff; }
+}
+@media (max-width: 600px) {
+  h1.title { font-size: 15px; }
+  .layout { gap: 10px; }
+  .panel { padding: 12px; }
+  .panel > h2 { margin: -12px -12px 10px; padding: 8px 12px; }
+  .field-row { grid-template-columns: 116px 150px 1fr; gap: 6px; margin-bottom: 10px; }
+  .field-row.wide { grid-template-columns: 116px 1fr; }
+  .field-row input, .field-row select { padding: 9px 8px; font-size: 16px; }
+  .result-row { grid-template-columns: 1fr 84px 62px; font-size: 16px; }
+  .result-row .unit { font-size: 14px; }
+  .sec-title { font-size: 16px; }
+  .result-row .ex { grid-column: 1 / -1; text-align: right; }
+  button { padding: 10px 14px; }
+  .spin-btns { flex-direction: row; width: 78px; }
+  .sb { font-size: 13px; border-top: 1px solid var(--border); }
+  .sb:first-child { border-radius: 0; }
+  .sb:last-child { border-radius: 0 4px 4px 0; border-top: 1px solid var(--border); }
+  #printBtn, .title-row { display: none; }
+}
+
+/* 印刷用（画面では非表示。結果表示とは別のシンプルな計算書） */
+#printArea { display: none; background: #fff; color: #000; font-family: "MS Gothic","ＭＳ ゴシック","Meiryo",monospace; }
+#printArea, #printArea * { color: #000 !important; }
+#pvbar { display: none; }
+@page { size: A4 portrait; margin: 15mm 20mm; }
+@media print {
+  body { background: #fff; color: #000; padding: 0; }
+  .scr, #pvbar { display: none !important; }
+  #printArea { display: block; }
+}
+@media screen {
+  body.pv { background: #fff; color: #000; }
+  body.pv .scr { display: none !important; }
+  body.pv #pvbar {
+    display: flex; position: fixed; top: 0; left: 0; right: 0; z-index: 20; gap: 8px; justify-content: center; align-items: center;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 8px max(12px, env(safe-area-inset-left, 0px));
+    background: #fff; color: #000; border-bottom: 1px solid #000;
+  }
+  #pvbar .pvmsg { font-size: 12px; color: #000; }
+  #pvbar button { background: #fff; color: #000; border: 1px solid #000; }
+  #pvbar button.main, #pvbar button:hover { background: #000; color: #fff; }
+  body.pv #printArea {
+    display: block; width: min(calc(100% - 24px), 210mm); margin: calc(64px + env(safe-area-inset-top, 0px)) auto 24px;
+    padding: 15mm 20mm; border: 1px solid #000; overflow-x: auto;
+  }
+}
+@media screen and (max-width: 600px) { body.pv #printArea { padding: 12px; } }
+#printArea .p-title { font-weight: 700; font-size: 16px; margin-bottom: 4px; }
+#printArea .p-meta { font-size: 14px; margin-bottom: 10px; }
+#printArea .p-sec { font-weight: 700; font-size: 15px; margin: 14px 0 6px; }
+#printArea .p-line { font-size: 14px; line-height: 1.55; margin-left: 12px; overflow-wrap: anywhere; }
+#printArea .p-line.pad { margin-left: 28px; }
+#printArea .p-line.res { font-weight: 700; }
+#printArea .p-line.leg, #printArea .p-line.leg2 { display: flex; align-items: flex-start; }
+#printArea .lg-sym { flex: none; width: 7em; display: flex; justify-content: flex-end; }
+#printArea .lg-lead { margin-right: auto; margin-left: -16px; white-space: nowrap; }
+#printArea .lg-desc { flex: 1; min-width: 0; }
+#printArea .lg-cont { padding-left: 1em; }
+#printArea .p-block { break-inside: avoid; }
+#printArea .p-fig { text-align: center; margin: 12px 0 0; break-inside: avoid; }
+#printArea .p-fig img { max-width: 100%; height: auto; }
+#printArea .p-cap { text-align: center; font-size: 13px; margin: 4px 0 0; break-before: avoid; }
+#printArea .p-line.eqrow { display: flex; align-items: flex-start; }
+#printArea .eq-sym { flex: none; width: 3.4em; }
+#printArea .eq-body { flex: 1; min-width: 0; }
+#printArea .p-line.note { font-size: 13px; line-height: 1.6; color: #000; }
+#printArea sub, #printArea sup { font-size: .75em; }
+
+/* このツール固有 */
+body { margin: 0; }
+.result-row { grid-template-columns: 1fr 110px 58px; }
+@media (min-width: 601px) { .field-row { grid-template-columns: 170px 150px 1fr; } }
+#minWarn { margin: 10px 0; font-size: 13px; }
+#minWarn.warn { padding: 6px 12px; border-radius: 6px; background: var(--warn-bg); border: 1px solid var(--warn-bdr); color: var(--warn-txt); }
+.field-row .fixed { text-align: right; padding-right: 34px; font-weight: 600; }
+#listBox .reftbl thead th { position: static; }
+.reftbl tr.cur td { background: var(--header-bg); font-weight: 700; }
+dialog#refDlg { width: min(94vw, 820px); }
+.dlg-body h3 { font-size: 14px; margin: 14px 0 6px; }
+.dlg-body .helptext { margin: 8px 0 14px; }
+#printArea .reftbl { width: calc(100% - 28px); margin-left: 28px; border-collapse: collapse; font-size: 13px; }
+#printArea .reftbl th, #printArea .reftbl td { border: 1px solid #000; padding: 2px 6px; background: #fff; position: static; }
+@media (max-width: 600px) { .field-row .fixed { padding-right: 86px; } .dlg-body .reftbl { width: max-content; } .dlg-body .reftbl th, .dlg-body .reftbl td { padding: 4px 6px; } }
+</style>
+</head>
+<body>
+<h1 class="title scr">水輸送用塗覆装鋼管の1m当たり質量計算
+  <small>JIS G 3443-1　W = 0.02466 t (D − t)</small></h1>
+
+<div id="errors" class="scr" role="alert"></div>
+
+<div class="layout scr">
+  <div>
+    <div class="panel">
+      <h2>設計条件</h2>
+      <div class="field-row wide title-row"><label for="title">件名・施設名</label>
+        <input type="text" class="txt" id="title" autocomplete="off" placeholder="例：○○用水 △△送水管"></div>
+      <div class="field-row"><label for="A">呼び径</label><select id="A"></select><span class="unit">A</span></div>
+      <div class="field-row"><label for="K">種類の記号</label><select id="K"></select><span class="unit"></span></div>
+      <div class="field-row"><label>外径 D（固定）</label><span class="fixed" id="Dfix"></span><span class="unit">mm</span></div>
+      <div class="field-row"><label for="t">管厚 t</label>
+        <span class="spin"><input type="text" id="t" value="9.0" inputmode="decimal" autocomplete="off"><span class="spin-btns"><button type="button" class="sb" data-dir="1" tabindex="-1" aria-label="管厚を増やす">▲</button><button type="button" class="sb" data-dir="-1" tabindex="-1" aria-label="管厚を減らす">▼</button></span></span><span class="unit">mm</span></div>
+      <div class="helptext" id="tHelp"></div>
+    </div>
+
+    <div class="btn-row">
+      <button type="button" class="big" id="calcBtn">計算実行</button>
+      <button type="button" class="big" id="printBtn">計算書出力(印刷)</button>
+      <button type="button" class="big secondary" id="refBtn">参考資料</button>
+    </div>
+
+    <div id="msg" role="status"></div>
+    <div class="panel">
+      <h2>計算結果</h2>
+      <div id="resultRows"></div>
+      <div id="minWarn" role="status"></div>
+      <div id="listBox"></div>
+    </div>
+
+    <div class="panel notes">
+      <h2>留意点</h2>
+      <ul>
+        <li>外径 D は呼び径ごとに固定です。内径は d = D − 2t で、管厚を厚くすると内径だけが小さくなります。</li>
+        <li>質量は<b>原管（鋼管本体）のみ</b>です。外面のプラスチック被覆・内面のエポキシ樹脂塗装の質量は含みません。内径も塗装厚を引く前の値です。</li>
+        <li>質量は有効数字3桁（1,000 kg/m を超えるものは整数）に丸めます。端数がちょうど半分のときは JIS Z 8401 の規則A（偶数側へ丸める）としています。</li>
+        <li>呼び径・種類を変えると、管厚は表の標準値に戻ります。STW490 は質量表に標準厚さがないため、製造可能最小管厚を仮に入れます。</li>
+        <li>製造可能最小管厚は日本水道鋼管協会の資料（平成21年8月18日）の標準値です。メーカーによって異なるため、採用時は個別に確認してください。</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div id="mbar" class="scr" aria-live="polite">
+  <div class="m"><small>内径 d (mm)</small><b id="mD">---</b></div>
+  <div class="m"><small>質量 W (kg/m)</small><b id="mW" class="qa">---</b></div>
+</div>
+
+<dialog id="refDlg" aria-labelledby="refTitle">
+  <div class="dlg-head"><h2 id="refTitle">参考資料</h2><button type="button" class="secondary" id="refClose">閉じる</button></div>
+  <div class="dlg-body">
+    <h3>寸法・質量（JIS G 3443-1）</h3>
+    <table class="reftbl" id="refMass"></table>
+    <p class="helptext">厚さ：mm、質量：kg/m。出典：日本製鉄 建設用資材ハンドブック 2025年9月改訂版</p>
+    <h3>製造可能最小管厚 (mm)</h3>
+    <table class="reftbl" id="refMin"></table>
+    <p class="helptext">出典：日本水道鋼管協会「水道用鋼管の製造可能最小管厚」平成21年8月18日。標準値であり、メーカーによって製作可能な口径・最小管厚が異なります。電縫鋼管の管厚公差は JIS 規格公差が標準で、マイナス公差が生じます。</p>
+  </div>
+</dialog>
+
+<div id="pvbar">
+  <button type="button" class="secondary" id="pvBack">戻る</button>
+  <button type="button" class="main" id="pvPrint">印刷</button>
+  <span class="pvmsg">印刷できないときは、ダウンロードしたHTMLをブラウザで開いてください。</span>
+</div>
+<div id="printArea"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+// BEGIN-LOGIC
+// 寸法・質量表 [呼び径A, 外径D, 290厚, 290質量, 370厚, 370質量, 400A種厚, 質量, 400B種厚, 質量]（null は「―」）
+const N = null;
+const MASS = [
+  [80, 89.1, 4.2, 8.79, 4.5, 9.39, N, N, N, N],
+  [100, 114.3, 4.5, 12.2, 4.9, 13.2, N, N, N, N],
+  [125, 139.8, 4.5, 15.0, 5.1, 16.9, N, N, N, N],
+  [150, 165.2, 5.0, 19.8, 5.5, 21.7, N, N, N, N],
+  [200, 216.3, 5.8, 30.1, 6.4, 33.1, N, N, N, N],
+  [250, 267.4, 6.6, 42.4, 6.4, 41.2, N, N, N, N],
+  [300, 318.5, 6.9, 53.0, 6.4, 49.3, N, N, N, N],
+  [350, 355.6, N, N, N, N, 6, 51.7, N, N],
+  [400, 406.4, N, N, N, N, 6, 59.2, N, N],
+  [450, 457.2, N, N, N, N, 6, 66.8, N, N],
+  [500, 508.0, N, N, N, N, 6, 74.3, N, N],
+  [600, 609.6, N, N, N, N, 6, 89.3, N, N],
+  [700, 711.2, N, N, N, N, 7, 122, 6, 104],
+  [800, 812.8, N, N, N, N, 8, 159, 7, 139],
+  [900, 914.4, N, N, N, N, 8, 179, 7, 157],
+  [1000, 1016.0, N, N, N, N, 9, 223, 8, 199],
+  [1100, 1117.6, N, N, N, N, 10, 273, 8, 219],
+  [1200, 1219.2, N, N, N, N, 11, 328, 9, 269],
+  [1350, 1371.6, N, N, N, N, 12, 402, 10, 336],
+  [1500, 1524.0, N, N, N, N, 14, 521, 11, 410],
+  [1600, 1625.6, N, N, N, N, 15, 596, 12, 477],
+  [1650, 1676.4, N, N, N, N, 15, 615, 12, 493],
+  [1800, 1828.8, N, N, N, N, 16, 715, 13, 582],
+  [1900, 1930.4, N, N, N, N, 17, 802, 14, 662],
+  [2000, 2032.0, N, N, N, N, 18, 894, 15, 746],
+  [2100, 2133.6, N, N, N, N, 19, 991, 16, 836],
+  [2200, 2235.2, N, N, N, N, 20, 1093, 16, 876],
+  [2300, 2336.8, N, N, N, N, 21, 1199, 17, 973],
+  [2400, 2438.4, N, N, N, N, 22, 1311, 18, 1074],
+  [2500, 2540.0, N, N, N, N, 23, 1428, 18, 1119],
+  [2600, 2641.6, N, N, N, N, 24, 1549, 19, 1229],
+  [2700, 2743.2, N, N, N, N, 25, 1676, 20, 1343],
+  [2800, 2844.8, N, N, N, N, 26, 1807, 21, 1462],
+  [2900, 2946.4, N, N, N, N, 27, 1944, 21, 1515],
+  [3000, 3048.0, N, N, N, N, 29, 2159, 22, 1642]
+];
+// 製造可能最小管厚 [呼び径, 電縫290, 電縫370, 電縫400, スパイラル400, スパイラル490, 板巻き400, 板巻き490]
+const MINT = [
+  [200, 5.8, 6.4, N, N, N, N, N], [250, 6.6, 6.4, N, N, N, N, N], [300, 6.9, 6.4, N, N, N, N, N],
+  [350, N, N, 6, N, N, N, N], [400, N, N, 6, N, N, N, N], [450, N, N, 6, N, N, N, N],
+  [500, N, N, 6, N, N, N, N], [600, N, N, 6, N, N, N, N],
+  [700, N, N, N, 6, 6, N, N], [800, N, N, N, 6, 6, 6, 6], [900, N, N, N, 6, 6, 6, 6],
+  [1000, N, N, N, 6, 6, 6, 6], [1100, N, N, N, 6, 6, 6, 6], [1200, N, N, N, 7, 7, 6, 6],
+  [1350, N, N, N, 7, 7, 6, 6], [1500, N, N, N, 8, 8, 9, 9], [1600, N, N, N, 9, 9, 9, 9],
+  [1650, N, N, N, 9, 9, 9, 9], [1800, N, N, N, 10, 10, 9, 9], [1900, N, N, N, 10, 10, 9, 9],
+  [2000, N, N, N, 10, 10, 9, 9], [2100, N, N, N, 11, 11, 12, 12], [2200, N, N, N, 12, 12, 12, 12],
+  [2300, N, N, N, 12, 12, 12, 12], [2400, N, N, N, 13, 13, 12, 12], [2500, N, N, N, N, N, 12, 12],
+  [2600, N, N, N, N, N, 12, 12], [2700, N, N, N, N, N, 12, 12], [2800, N, N, N, N, N, 13, 13],
+  [2900, N, N, N, N, N, 13, 13], [3000, N, N, N, N, N, 13, 13]
+];
+// 種類：名称、MASS の厚さ列、MINT の [製造法, 列]
+const KINDS = {
+  "290": { name: "STW290", col: 2, mins: [["電縫鋼管", 1]] },
+  "370": { name: "STW370", col: 4, mins: [["電縫鋼管", 2]] },
+  "400A": { name: "STW400 A種", col: 6, mins: [["電縫鋼管", 3], ["スパイラル鋼管", 4], ["板巻き鋼管", 6]] },
+  "400B": { name: "STW400 B種", col: 8, mins: [["電縫鋼管", 3], ["スパイラル鋼管", 4], ["板巻き鋼管", 6]] },
+  "490": { name: "STW490", col: null, mins: [["スパイラル鋼管", 5], ["板巻き鋼管", 7]] }
+};
+const massRow = A => MASS.find(r => r[0] === A);
+const minsOf = (A, K) => {
+  const r = MINT.find(x => x[0] === A);
+  return r ? KINDS[K].mins.filter(m => r[m[1]] !== null).map(m => ({ how: m[0], t: r[m[1]] })) : [];
+};
+// 標準厚さ（STW490 は表にないので null）
+const stdOf = (A, K) => (KINDS[K].col === null ? null : massRow(A)[KINDS[K].col]);
+const kindsOf = A => Object.keys(KINDS).filter(K => stdOf(A, K) !== null || (K === "490" && minsOf(A, K).length));
+// 自動入力する管厚：標準厚さ。なければ最小管厚
+const initT = (A, K) => stdOf(A, K) ?? Math.min(...minsOf(A, K).map(m => m.t));
+
+// 整数 n を整数 q で割り、JIS Z 8401 規則A（ちょうど半分は偶数側）で丸める
+const divEven = (n, q) => { const a = Math.floor(n / q), r2 = (n - a * q) * 2; return r2 > q || (r2 === q && a % 2) ? a + 1 : a; };
+
+function core(D, t) {
+  // D・t は 0.1mm 単位、係数は 0.00001 単位の整数にして計算し、2進数の小数誤差を避ける
+  const D10 = Math.round(D * 10), t10 = Math.round(t * 10);
+  const n = 2466 * t10 * (D10 - t10);                 // W = 0.02466·t·(D−t) を 10^7 倍した整数
+  const dec = n < 10e7 ? 2 : n < 100e7 ? 1 : 0;       // 有効数字3桁になる小数桁
+  const W = divEven(n, 10 ** (7 - dec)) / 10 ** dec;
+  return { D, t, d: (D10 - 2 * t10) / 10, Wraw: n / 1e7, W };
+}
+const fmtW = W => (W >= 1000 ? W.toLocaleString("en-US") : W.toFixed(W >= 100 ? 0 : W >= 10 ? 1 : 2));
+// END-LOGIC
+
+const f1 = x => x.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const T_LO = 1, T_HI = 40;
+const norm = s => s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[．。，,]/g, ".").replace(/\s/g, "");
+const numT = () => { const s = norm($("t").value); return /^(\d+(\.\d*)?|\.\d+)$/.test(s) ? Math.round(Number(s) * 10) / 10 : NaN; };
+const curA = () => Number($("A").value), curK = () => $("K").value;
+const okT = x => x >= T_LO && x <= T_HI;
+
+/* ---------- 入力欄の連動 ---------- */
+function fillKinds() {
+  const old = curK(), ks = kindsOf(curA());
+  $("K").innerHTML = ks.map(k => `<option value="${k}">${KINDS[k].name}</option>`).join("");
+  $("K").value = ks.includes(old) ? old : ks.includes("400A") ? "400A" : ks[0];
+  return old && old !== curK() ? `${curA()}A に ${KINDS[old].name} はないため、${KINDS[curK()].name} に変更しました。` : "";
+}
+function setStd() {
+  $("Dfix").textContent = f1(massRow(curA())[1]);
+  $("t").value = initT(curA(), curK()).toFixed(1);
+}
+function tHelp() {
+  const std = stdOf(curA(), curK()), x = numT();
+  $("tHelp").textContent = std === null
+    ? "STW490 の標準厚さは質量表にありません。初期値は製造可能最小管厚による仮の値です。設計で決めた管厚を入力してください。"
+    : `標準厚さ ${std.toFixed(1)} mm（${KINDS[curK()].name}）。` + (okT(x) && x !== std ? "標準厚さから変更しています。" : "0.1 mm 単位で変更できます。");
+}
+
+/* ---------- 計算結果の表示 ---------- */
+let printable = false;
+const row = (label, val, unit, cls = "") =>
+  `<div class="result-row ${cls}"><span>${label}</span><span class="val">${val}</span><span class="unit">${unit}</span></div>`;
+function resultRows(r) {
+  const v = fn => (r ? fn(r) : "---");
+  return row("外径 D（固定）", v(x => f1(x.D)), "mm") + row("管厚 t", v(x => f1(x.t)), "mm") +
+    row("内径 d = D − 2t", v(x => f1(x.d)), "mm", "key") + row("1m当たり質量 W", v(x => fmtW(x.W)), "kg/m", "key");
+}
+// 入力した管厚の前後（−3 〜 +5 mm、1mm 間隔）の一覧
+function listRows(A, K, r) {
+  const std = stdOf(A, K), mins = minsOf(A, K), lo = mins.length ? Math.min(...mins.map(m => m.t)) : 0, out = [];
+  for (let i = -3; i <= 5; i++) {
+    const t = Math.round((r.t + i) * 10) / 10;
+    if (!okT(t)) continue;
+    out.push({ ...core(r.D, t), cur: i === 0, note: [i === 0 && "入力値", t === std && "標準厚さ", t < lo && "最小管厚未満"].filter(Boolean).join("・") });
+  }
+  return out;
+}
+const listTable = rows => `<table class="reftbl"><thead><tr><th>管厚 t<br>(mm)</th><th>内径 d<br>(mm)</th><th>質量 W<br>(kg/m)</th><th>備考</th></tr></thead><tbody>` +
+  rows.map(x => `<tr${x.cur ? ' class="cur"' : ""}><td>${f1(x.t)}</td><td>${f1(x.d)}</td><td>${fmtW(x.W)}</td><td>${x.note}</td></tr>`).join("") + "</tbody></table>";
+
+function minCheck(A, K, t) {
+  const mins = minsOf(A, K);
+  if (!mins.length) return { text: `製造可能最小管厚：${A}A は資料に記載がありません（確認が必要）。`, warn: true };
+  const text = "製造可能最小管厚：" + mins.map(m => `${m.how} ${m.t.toFixed(1)} mm（${t >= m.t ? "以上" : "未満"}）`).join("、");
+  const ng = mins.filter(m => t < m.t).length;
+  return { text: text + (ng === mins.length ? "。入力した管厚は最小管厚を下回っています。" : ng ? "。製造法によっては最小管厚を下回ります。" : "。"), warn: ng > 0 };
+}
+
+function printHTML(title, A, K, r, rows, mc) {
+  const std = stdOf(A, K), P = (m, c = "pad") => `<div class="p-line ${c}">${m}</div>`;
+  const sec = (h, b) => `<div class="p-block"><div class="p-sec">【${h}】</div>${b}</div>`;
+  const D = r.D.toFixed(1), t = r.t.toFixed(1);
+  return `<div class="p-title">■ 水輸送用塗覆装鋼管の1m当たり質量計算</div>` + (title ? `<div class="p-meta">${esc(title)}</div>` : "") +
+    sec("設計条件", P(`呼び径 ${A}A　　種類の記号 ${KINDS[K].name}`) + P(`外径 D = ${D} mm（呼び径ごとに固定）`) +
+      P(`管厚 t = ${t} mm（${std === null ? "設計者設定値。質量表に標準厚さなし" : r.t === std ? "表の標準厚さ" : `設計者設定値。標準厚さは ${std.toFixed(1)} mm`}）`)) +
+    sec("計算式", P("d = D - 2t") + P("W = 0.02466·t·(D - t)") + P("ここに、W：原管の質量 (kg/m)　　d：原管の内径 (mm)") +
+      P("　　　　t：原管の厚さ (mm)　　D：原管の外径 (mm)") + P("鋼の密度は 7.85 g/cm³ とする（JIS G 3443-1）。")) +
+    sec("内径 d", P(`d = ${D} - 2×${t} = <b>${r.d.toFixed(1)} mm</b>`)) +
+    sec("1m当たり質量 W", P(`W = 0.02466×${t}×(${D} - ${t})`) + P(`&nbsp;&nbsp;= ${r.Wraw.toFixed(3)} → <b>${fmtW(r.W)} kg/m</b>`) +
+      P(r.Wraw > 1000 ? "1,000 kg/m を超えるため整数に丸める。" : "有効数字3桁に丸める（JIS Z 8401）。") + P("塗覆装（外面被覆・内面塗装）の質量は含まない。")) +
+    sec("製造可能最小管厚との比較", P(mc.text)) +
+    sec("管厚別の内径・質量", listTable(rows));
+}
+
+function setMsg(text, kind) { $("msg").className = kind || ""; $("msg").textContent = text || ""; }
+function showError(on) {
+  $("t").setAttribute("aria-invalid", String(on));
+  $("errors").style.display = on ? "block" : "none";
+  $("errors").textContent = on ? `管厚 t は ${T_LO.toFixed(1)} 〜 ${T_HI.toFixed(1)} mm の数値を入力してください。` : "";
+}
+function showStale() {
+  printable = false;
+  $("resultRows").innerHTML = resultRows(null);
+  $("minWarn").className = ""; $("minWarn").textContent = "";
+  $("listBox").innerHTML = ""; $("printArea").innerHTML = "";
+  $("mD").textContent = $("mW").textContent = "---";
+}
+function runCalc() {
+  const t = numT(), A = curA(), K = curK();
+  setMsg("");
+  if (!okT(t)) { showStale(); showError(true); return; }
+  showError(false);
+  $("t").value = t.toFixed(1);
+  tHelp();
+  const r = core(massRow(A)[1], t), rows = listRows(A, K, r), mc = minCheck(A, K, t);
+  $("resultRows").innerHTML = resultRows(r);
+  $("minWarn").className = mc.warn ? "warn" : ""; $("minWarn").textContent = mc.text;
+  $("listBox").innerHTML = `<div class="sec-title">管厚別の内径・質量（${A}A、外径 ${f1(r.D)} mm）</div>` + listTable(rows);
+  $("printArea").innerHTML = printHTML($("title").value.trim(), A, K, r, rows, mc);
+  $("mD").textContent = f1(r.d); $("mW").textContent = fmtW(r.W);
+  printable = true;
+}
+
+/* ---------- イベント ---------- */
+function onChange(pre = "") {
+  showError(false); showStale(); tHelp();
+  setMsg(pre + "設計条件が変更されました。「計算実行」を押すと結果を表示します。", "warn");
+}
+$("A").addEventListener("change", () => { const m = fillKinds(); setStd(); onChange(m); });
+$("K").addEventListener("change", () => { setStd(); onChange(); });
+$("title").addEventListener("input", () => onChange());
+$("t").addEventListener("input", () => onChange());
+$("t").addEventListener("blur", () => { if (Number.isFinite(numT())) $("t").value = numT().toFixed(1); });
+function step(dir) {
+  const x = numT();
+  $("t").value = (Number.isFinite(x) ? Math.min(T_HI, Math.max(T_LO, Math.round(x * 10 + dir * 5) / 10)) : initT(curA(), curK())).toFixed(1);
+  onChange();
+}
+$("t").addEventListener("keydown", e => {
+  if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); step(e.key === "ArrowUp" ? 1 : -1); }
+  else if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("t").blur(); runCalc(); }
+});
+$("title").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("A").focus(); } });
+let repeat = null;
+const stopRepeat = () => { clearTimeout(repeat); clearInterval(repeat); };
+document.querySelectorAll(".sb").forEach(b => {
+  const dir = Number(b.dataset.dir);
+  b.addEventListener("pointerdown", e => { e.preventDefault(); stopRepeat(); step(dir); repeat = setTimeout(() => { repeat = setInterval(() => step(dir), 70); }, 400); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => b.addEventListener(ev, stopRepeat));
+});
+$("calcBtn").addEventListener("click", runCalc);
+
+/* ---------- 参考資料 ---------- */
+const cell = (x, d) => `<td>${x === null ? "―" : d === "w" ? fmtW(x) : x.toFixed(1)}</td>`;
+$("refMass").innerHTML = `<thead><tr><th rowspan="2">呼び径<br>A</th><th rowspan="2">外径<br>mm</th><th colspan="2">STW290</th><th colspan="2">STW370</th><th colspan="2">STW400 A種</th><th colspan="2">STW400 B種</th></tr><tr>${"<th>厚さ</th><th>質量</th>".repeat(4)}</tr></thead><tbody>` +
+  MASS.map(r => `<tr><td class="bcell">${r[0]}</td><td>${f1(r[1])}</td>${r.slice(2).map((x, i) => cell(x, i % 2 ? "w" : "t")).join("")}</tr>`).join("") + "</tbody>";
+$("refMin").innerHTML = `<thead><tr><th rowspan="2">呼び径<br>A</th><th colspan="3">電縫鋼管</th><th colspan="2">スパイラル鋼管</th><th colspan="2">板巻き鋼管</th></tr><tr>${["290", "370", "400", "400", "490", "400", "490"].map(s => `<th>STW${s}</th>`).join("")}</tr></thead><tbody>` +
+  MINT.map(r => `<tr><td class="bcell">${r[0]}</td>${r.slice(1).map(x => cell(x)).join("")}</tr>`).join("") + "</tbody>";
+const refDlg = $("refDlg");
+$("refBtn").addEventListener("click", () => refDlg.showModal());
+$("refClose").addEventListener("click", () => refDlg.close());
+refDlg.addEventListener("click", e => { if (e.target === refDlg) refDlg.close(); });
+
+/* ---------- 印刷 ---------- */
+function setPreview(on) { document.body.classList.toggle("pv", on); window.scrollTo(0, 0); }
+$("printBtn").addEventListener("click", () => {
+  if (!printable) { setMsg("計算が実行されていません。「計算実行」を押してから出力してください。", "err"); return; }
+  setPreview(true);
+});
+// A4 1ページ（170mm×267mm）に収まらない場合だけ縮小する
+window.addEventListener("beforeprint", () => {
+  const pa = $("printArea");
+  pa.style.cssText = "display:block;position:absolute;left:-9999px;top:0;width:170mm;padding:0;margin:0;";
+  const h = pa.scrollHeight, maxH = 267 / 25.4 * 96;
+  pa.style.cssText = "";
+  if (h > maxH) pa.style.zoom = (maxH / h * 0.97).toFixed(3);
+});
+window.addEventListener("afterprint", () => { $("printArea").style.zoom = ""; });
+$("pvBack").addEventListener("click", () => setPreview(false));
+$("pvPrint").addEventListener("click", () => { try { window.print(); } catch (_) {} });
+
+/* ---------- 初期表示：1000A・STW400 A種 ---------- */
+$("A").innerHTML = MASS.map(r => `<option value="${r[0]}">${r[0]}</option>`).join("");
+$("A").value = "1000";
+fillKinds(); setStd(); runCalc();
+</script>
+<!-- 公開ページの更新時に入力値を引き継ぐ（単体HTMLでは何もしない） -->
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),ids=['title','A','K','t'];h?.snapshot(()=>Object.fromEntries(ids.map(i=>[i,$(i).value])));h?.ready(d=>{if(!d?.A)return;for(const i of ids){if(d[i]==null||$(i).value===d[i])continue;const o=$(i).value;$(i).value=d[i];if($(i).value!==d[i]){$(i).value=o;continue}$(i).dispatchEvent(new Event(i==='A'||i==='K'?'change':'input'))}})</script>
+</body>
+</html>
